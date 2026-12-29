@@ -2,7 +2,9 @@
 // Imitates the documented stream-json protocol of Claude Code, including its MCP permission tool.
 const { spawn } = require('node:child_process'), fs = require('node:fs'), rl = require('node:readline')
 const a = process.argv.slice(2), arg = (n) => (a.includes(n) ? a[a.indexOf(n) + 1] : undefined)
-if (a[0] === '--version') { console.log('2.1.358 (Claude Code)'); process.exit() }
+// Its own updater leaves the new version in the folder it ran in, which is where Orbit's requirements check looks.
+if (a[0] === 'update') { require('node:fs').writeFileSync('.fake-claude-version', '2.2.0'); console.log('Checking for updates...\nSuccessfully updated to 2.2.0'); process.exit() }
+if (a[0] === '--version') { const f = require('node:fs'); console.log(`${f.existsSync('.fake-claude-version') ? f.readFileSync('.fake-claude-version', 'utf8') : '2.1.358'} (Claude Code)`); process.exit() }
 if (a[0] === 'auth') { console.log('{"loggedIn":true,"subscriptionType":"max"}'); process.exit() }
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n'), sid = arg('--resume') || 'sess-' + process.pid
 if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(a) + '\n')
@@ -17,7 +19,7 @@ const use = async (name, input, act) => { const id = 'tu' + n++; out({ type: 'as
 async function turn(text) {
   out({ type: 'system', subtype: 'init', session_id: sid, mcp_servers: [] })
   let structured
-  if (arg('--json-schema')) structured = text.includes('Review this change') ? (fs.existsSync('fixed.txt') ? { notes: '', ok: true } : { notes: 'Create fixed.txt', ok: false }) : text.includes('TOGETHER') ? { reply: 'All at once.', tasks: [['Ada', 'api', 'Bo'], ['Bo', 'app', ''], ['Cy', 'docs', '']].map(([agent, f, to], i) => ({ id: 't' + i, title: 'Write ' + f, detail: `WRITE ${f}.txt\nLONG${to ? `\nMATE ${to}` : ''}`, agent, role: 'Dev', deps: [], review: false })) } : text.includes('BOTH') ? { reply: 'One each.', tasks: [{ id: 't1', title: 'Write api', detail: 'WRITE api.txt', project: 'Backend', agent: 'Bo', role: 'API', deps: [], review: false }, { id: 't2', title: 'Write app', detail: 'WRITE app.txt', project: 'Phone', agent: 'Bo', role: 'iOS', deps: ['t1'], review: false }] } : { reply: 'Two steps.', tasks: [{ id: 't1', title: 'Write api', detail: 'WRITE api.txt', agent: '', role: 'API', deps: [], review: false }, { id: 't2', title: 'Write app', detail: 'WRITE app.txt', agent: '', role: 'iOS', deps: ['t1'], review: false }] }
+  if (arg('--json-schema')) structured = text.includes('WHAT WENT WRONG') ? { lesson: text.includes('NOLESSON') ? '' : 'Run the migrations before the tests' } : text.includes('subject line of one Git commit') ? { message: 'Add what the night asked for' } : text.includes('Review this change') ? (fs.existsSync('fixed.txt') ? { notes: '', ok: true } : { notes: 'Create fixed.txt', ok: false }) : text.includes('TOGETHER') ? { reply: 'All at once.', tasks: [['Ada', 'api', 'Bo'], ['Bo', 'app', ''], ['Cy', 'docs', '']].map(([agent, f, to], i) => ({ id: 't' + i, title: 'Write ' + f, detail: `WRITE ${f}.txt\nLONG${to ? `\nMATE ${to}` : ''}`, agent, role: 'Dev', deps: [], review: false })) } : text.includes('BOTH') ? { reply: 'One each.', tasks: [{ id: 't1', title: 'Write api', detail: 'WRITE api.txt', project: 'Backend', agent: 'Bo', role: 'API', deps: [], review: false }, { id: 't2', title: 'Write app', detail: 'WRITE app.txt', project: 'Phone', agent: 'Bo', role: 'iOS', deps: ['t1'], review: false }] } : { reply: 'Two steps.', tasks: [{ id: 't1', title: 'Write api', detail: 'WRITE api.txt', agent: '', role: 'API', deps: [], review: false }, { id: 't2', title: 'Write app', detail: 'WRITE app.txt', agent: '', role: 'iOS', deps: ['t1'], review: false }] }
   if (!cfg) text = 'plan'
   for (const m of text.matchAll(/WRITE (\S+)/g)) await use('Write', { file_path: process.cwd() + '/' + m[1], content: 'hello\n' }, () => fs.writeFileSync(m[1], 'hello\n'))
   for (const m of text.matchAll(/RUN (.+)/g)) await use('Bash', { command: m[1] }, () => { fs.appendFileSync('ran.txt', m[1] + '\n') })
@@ -26,6 +28,10 @@ async function turn(text) {
   if (text.includes('Resolve every conflict')) fs.writeFileSync('shared.txt', 'both\n')
   if (text.includes('check failed')) fs.writeFileSync('good.txt', '1\n')
   if (text.includes('REMEMBER')) await tool('remember', { fact: 'Dates are UTC' })
+  for (const m of text.matchAll(/PROVE (.+)/g)) say('Proof: ' + ((await tool('show_proof', { title: 'It works', command: m[1] })).content[0].text.split('\n')[0]))
+  if (text.includes('PICTURE')) { fs.writeFileSync('shot.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')); await tool('show_proof', { title: 'The new screen', picture: 'shot.png' }) }
+  if (text.includes('UNSURE')) await tool('not_checked', { what: 'Email delivery', why: 'It needs a mail server' })
+  if (text.includes('INBOX')) say('Attached: ' + (fs.existsSync('.orbit/inbox') ? fs.readdirSync('.orbit/inbox').join(',') : 'none'))
   if (text.includes('ASK')) say('You said ' + (await tool('ask_person', { question: 'Red or blue?', options: ['Red', 'Blue'] })).content[0].text)
   if (text.includes('TELL')) await tool('message_teammate', { to: 'Orbit', text: 'hi' })
   if (text.includes('LONG')) { say('working'); await new Promise((r) => setTimeout(r, 4000)) }

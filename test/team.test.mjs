@@ -23,7 +23,7 @@ async function setup(limits = {}, local = { url: '', key: '' }, data) {
 before(() => core.startBridge()); after(async () => { for (const t of teams) await t.shutdown(); core.stopBridge(); fs.rmSync(tmp, { recursive: true, force: true }) })
 
 describe('orbit', { concurrency: 6 }, () => {
-test('status of the installed tools', async () => { const s = await core.probe({ url: '', key: '' }); assert.deepEqual(s.map((x) => [x.id, x.signedIn]), [['claude', true], ['codex', true], ['local', null], ['custom', null]]); assert.deepEqual(s[1].models, [{ id: 'gpt-test', name: 'GPT Test', main: true }])
+test('status of the installed tools', async () => { const s = await core.probe({ url: '', key: '' }); assert.deepEqual(s.map((x) => x.id), ['claude', 'codex', 'gemini', 'grok', 'cursor', 'local', 'custom']); assert.deepEqual(s.filter((x) => !['gemini', 'grok', 'cursor'].includes(x.id)).map((x) => [x.id, x.signedIn]), [['claude', true], ['codex', true], ['local', null], ['custom', null]]); assert.deepEqual(s[1].models, [{ id: 'gpt-test', name: 'GPT Test', main: true }])
   // Every version, kinds together, under its full name.
   assert.deepEqual(s[0].models.map((m) => m.name), ['Opus 5.6', 'Opus 5.5', 'Opus 5', 'Opus 4.8', 'Opus 4.7', 'Opus 4.6', 'Fable 5.2', 'Fable 5.1', 'Fable 5', 'Sonnet 5.6', 'Sonnet 5.5', 'Sonnet 5', 'Haiku 5.5', 'Haiku 4.5']); assert.equal(s[0].models[0].id, 'claude-opus-5-6'); assert.deepEqual(s[0].models.filter((m) => m.main).map((m) => m.name), ['Opus 5.6']); assert.equal(s[0].detail, 'Signed in, Max plan') })
 

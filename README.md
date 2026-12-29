@@ -8,6 +8,26 @@ Orbit runs on your computer. There is no account, no tracking and no server of o
 
 > Version 0.6, early and experimental. Try it first on a project you can afford to experiment with.
 
+## New in 0.7.0-beta.1
+
+- **Orbit folder.** A folder you can open (in Documents, or where you choose under Settings, General) with a readable copy of your setup: each agent and its instructions, each sector's rules, limits and memory, morning reports and the pictures agents made. Orbit keeps dated backups there and can restore one. Keys, trigger addresses and tool servers are never written to it.
+
+- **Requirements.** The first start, and Settings, Requirements at any time, show what Orbit uses on this computer: Git, Homebrew, Node.js, the agent engines, the GitHub tool and the speech tool. What is there is marked ready with its version. What is missing installs with one click, through Homebrew or npm, and an engine with a newer version updates the same way. Grok, Cursor and Homebrew itself open their own page, because their installers need you.
+
+- **Attach files and screenshots.** Use the paper clip, paste a picture, drop a file, or take a screenshot of part of the screen. The agent finds them in `.orbit/inbox` of its copy; they never become part of the change.
+- **Type by voice.** Press the microphone, or hold Option in the empty box. Speech becomes text on your computer with whisper.cpp. Settings, General shows the two steps to set it up; Orbit fetches the model only when you ask.
+- **Gemini CLI, Grok and Cursor.** Three more engines for agents. Orbit shows their steps but cannot approve them one by one, so their own safety flags follow the agent's permission. They cannot be the orchestrator or a reviewer.
+- **Proof with every change.** The Proof tab of an agent shows the result of the project's check, every command the agent asked Orbit to run to show the change works (Orbit runs it and keeps the real output), pictures, and what the agent says it could not check.
+- **Temps.** "Give to a temp" hands one job to a short-lived copy of an agent, beside it. The temp leaves half an hour after its job is in your folder.
+- **Rules of the sector.** Settings, Rules and triggers. Every agent reads them before each task, and Orbit reads them when it plans.
+- **Agent files and templates.** Save an agent as a file (no keys, folders or tool servers) and start a new one from a file or from twelve role templates.
+- **Token limits.** Usage: limits for the team every 5 hours, each day, every 7 days and every 30 days.
+- **Lessons.** When a check fails or a review finds something, Orbit proposes the one lasting lesson. It waits in Memory until you keep or forget it. Taking a change back can carry your reason as a lesson.
+- **Needs you, Everyone, Outside.** One search over everything that was said, and a list of what went out and what came in.
+- **Triggers.** When a task finishes or fails, an agent needs you, the build fails on GitHub, the morning report is ready or a program on this computer calls Orbit: send a message to a webhook such as Slack, or hand the matter to an agent, after your yes if you want. Webhook addresses are stored locked.
+- **Builds on GitHub.** With GitHub's `gh` installed and signed in, Orbit looks at the newest run of each project every five minutes while a trigger waits for failed builds.
+- **Night shift and morning report.** Queue goals, set a budget and an end time. Agents keep their permissions: a step that needs your yes is skipped and listed. The report shows what is done and stuck, the proof, the cost and a commit message to copy. Orbit never commits.
+
 ## New in 0.6.1
 
 - **Local models no longer write endless answers.** They now quote the old text before the new one, so an edit has an end. An answer that repeats itself or grows too long is dropped and the step is tried again, smaller.

@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// Imitates whisper.cpp: prints what was "said", with the bracketed noise the real tool adds.
+const fs = require('node:fs'), a = process.argv.slice(2), f = a[a.indexOf('-f') + 1]
+if (!fs.existsSync(a[a.indexOf('-m') + 1]) || !fs.existsSync(f)) { console.error('error: failed to open'); process.exit(2) }
+console.log(` [BLANK_AUDIO] Fix the login   button (${fs.statSync(f).size} bytes).\n`)

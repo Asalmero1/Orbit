@@ -3,11 +3,12 @@ import type { EngineId, EngineStatus, Model } from '../../shared'
 import { childEnv, run, stopTree, which } from '../shell'
 import { claude, claudeModels } from './claude'
 import { codex, CodexServer } from './codex'
+import { cursor, gemini, grok, probeCli } from './cli'
 import { custom } from './custom'
 import { local } from './local'
 import type { Start } from './types'
 
-export const ENGINES: Record<EngineId, Start> = { claude, codex, local, custom }
+export const ENGINES: Record<EngineId, Start> = { claude, codex, gemini, grok, cursor, local, custom }
 
 /** Only the kind of account. The address and the organization stay in the tool. */
 function claudePlan(out: string) { try { const s = JSON.parse(out), p = s.subscriptionType; return p ? `${p[0].toUpperCase()}${p.slice(1)} plan` : /key/i.test(s.authMethod || '') ? 'API key' : '' } catch { return '' } }
@@ -31,5 +32,5 @@ export async function probe(l: { url: string; key: string }): Promise<EngineStat
       return { ...base, installed: true, signedIn: true, detail: models.length ? 'Ready' : 'No models there', models }
     } catch { return { ...base, installed: false, signedIn: null, detail: 'Not answering' } }
   }
-  return Promise.all([cli('claude', ['auth', 'status'], claudeModels, claudePlan), cli('codex', ['login', 'status'], codexModels, (o) => (/using ChatGPT/i.test(o) ? 'ChatGPT account' : /API key/i.test(o) ? 'API key' : '')), localOne(), { id: 'custom', installed: true, signedIn: null, version: '', detail: 'Any command line', models: [] }])
+  return Promise.all([cli('claude', ['auth', 'status'], claudeModels, claudePlan), cli('codex', ['login', 'status'], codexModels, (o) => (/using ChatGPT/i.test(o) ? 'ChatGPT account' : /API key/i.test(o) ? 'API key' : '')), probeCli('gemini'), probeCli('grok'), probeCli('cursor'), localOne(), { id: 'custom', installed: true, signedIn: null, version: '', detail: 'Any command line', models: [] }])
 }

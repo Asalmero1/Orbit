@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// Imitates the two calls Orbit makes to GitHub's tool. The state comes from a file next to the project.
+const fs = require('node:fs'), a = process.argv.slice(2), f = process.cwd() + '/.fake-ci.json'
+if (a[0] === 'run' && a[1] === 'list') console.log(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '[]')
+else if (a[0] === 'run' && a[1] === 'view') console.log('test\tRun tests\tError: expected 2 but got 3\ntest\tRun tests\tProcess completed with exit code 1.')
+else process.exit(1)

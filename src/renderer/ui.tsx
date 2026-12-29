@@ -1,6 +1,6 @@
 import { options, type ComponentChildren } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
-import { ENGINE_NAMES, isBusy, PALETTE, type Agent, type Autonomy, type EngineId, type Folder, type Mood, type Snapshot, type Work } from '../shared'
+import { BLIND, ENGINE_NAMES, isBusy, PALETTE, type Agent, type Autonomy, type EngineId, type Folder, type Mood, type Snapshot, type Work } from '../shared'
 import { faceOf, ORB } from './faces'
 
 // Preact 11 leaves numbers in styles as they are, so pixels are added here once.
@@ -33,6 +33,7 @@ export const AUTOS: [Autonomy, string][] = [['ask', 'Ask first'], ['edit', 'Edit
 export const BYPASS = 'Agents then run commands, install packages, go online and delete files without asking you. Orbit cannot check every step beforehand, and a wrong command can do harm outside the project too. You take the responsibility.\n\nPushing and publishing stay refused. Orbit still asks before a step that runs as administrator, reaches your keys, runs a program straight from the internet, or visibly deletes or writes outside the project.'
 export function autoNote(auto: Autonomy, engine: EngineId, direct = false) {
   if (engine === 'custom') return 'Orbit cannot see or approve the single steps of a custom command. It still works in its own copy.'
+  if (BLIND.includes(engine)) return `${ENGINE_NAMES[engine]} cannot ask Orbit before a step. ${auto === 'alone' || auto === 'bypass' ? 'With this permission it runs commands and changes files in its own copy without asking.' : engine === 'cursor' ? 'With this permission it only proposes changes. Choose Work alone to let it write.' : auto === 'edit' ? 'With this permission it changes files in its own copy and skips commands.' : 'With this permission it only reads and skips what would need a yes.'}`
   if (auto === 'bypass') return 'It works without interruptions, under your responsibility. Only pushing is refused, and only a few steps that could harm this computer still ask.'
   if (auto === 'ask' && direct) return 'It changes files freely and asks before any step your regular permissions do not cover.'
   if (auto === 'ask') return 'It asks before it changes a file and before any step your regular permissions do not cover.'
@@ -50,8 +51,8 @@ export const modelOf = (s: Snapshot, e: EngineId, model: string) => { if (!model
 export const Models = ({ s, engine, value, pick }: { s: Snapshot; engine: EngineId; value: string; pick(v: string): void }) => { const now = modelOf(s, engine, value); return <Seg label="Model" list={modelList(s, engine, now)} value={now} pick={pick} /> }
 /** What keeps an engine from working, or how it is signed in. */
 export const stateOf = (s: Snapshot, e: EngineId) => (s.settings.off.includes(e) ? 'Disconnected' : s.engines.find((x) => x.id === e)?.detail || 'Not ready')
-export const usable = (s: Snapshot, plan = false, localOnly = false) => (Object.keys(ENGINE_NAMES) as EngineId[]).filter((e) => (!plan || e !== 'custom') && (!localOnly || e === 'local')).map((e): [EngineId, string] => [e, ENGINE_NAMES[e]])
-export const ready = (s: Snapshot, e: EngineId) => { const x = s.engines.find((y) => y.id === e); return !s.settings.off.includes(e) && (e === 'custom' || !!(x?.installed && x.signedIn && (e !== 'local' || x.models.length))) }
+export const usable = (s: Snapshot, plan = false, localOnly = false) => (Object.keys(ENGINE_NAMES) as EngineId[]).filter((e) => (!plan || !BLIND.includes(e)) && (!localOnly || e === 'local')).map((e): [EngineId, string] => [e, ENGINE_NAMES[e]])
+export const ready = (s: Snapshot, e: EngineId) => { const x = s.engines.find((y) => y.id === e); return !s.settings.off.includes(e) && (e === 'custom' || !!(x?.installed && (x.signedIn || (e === 'gemini' && x.signedIn === null)) && (e !== 'local' || x.models.length))) }
 export const num = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 export const money = (a: Agent, usd: number) => (a.engine === 'local' ? 'Free' : a.engine === 'claude' ? `$${usd.toFixed(2)}` : 'Not reported')
 export const clock = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
