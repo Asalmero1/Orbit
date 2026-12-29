@@ -21,7 +21,7 @@ rl.createInterface({ input: process.stdin }).on('line', (l) => {
   if (m.method === 'initialized') { ready = true; return }
   if (m.method !== 'initialize' && !ready) return out({ id: m.id, error: { code: -32600, message: 'Not initialized' } })
   if (m.method === 'thread/start' || m.method === 'thread/resume') { policy = m.params; return out({ id: m.id, result: { thread: { id: m.params.threadId || 'thr_1' } } }) }
-  if (m.method === 'model/list') return out({ id: m.id, result: { data: [{ id: 'gpt-test', model: 'gpt-test' }] } })
+  if (m.method === 'model/list') return out({ id: m.id, result: { data: [{ id: 'gpt-test', model: 'gpt-test', displayName: 'GPT Test', isDefault: true }, { id: 'gpt-secret', model: 'gpt-secret', hidden: true }] } })
   if (m.method === 'turn/steer') extra.push(m.params.input[0].text)
   if (m.method === 'turn/interrupt') turn.stop?.()
   out({ id: m.id, result: m.method === 'turn/start' ? { turn: { id: 'turn_1' } } : {} }); if (m.method === 'turn/start') turn(m.params.input[0].text)

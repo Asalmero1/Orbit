@@ -53,7 +53,7 @@ interface Source { dir: string; name: string; about: string; from: string; origi
 export class Skills {
   // The window only gets keys. It can never name a path itself.
   private known = new Map<string, Source>(); private loading = new Map<string, Promise<string>>()
-  constructor(private data: string, private settings: () => Settings, private changed: () => void) {}
+  constructor(private data: string, private settings: () => Pick<Settings, 'skills'>, private changed: () => void) {}
   dir(sid: string) { if (!/^[a-z0-9]+$/i.test(sid)) throw new Error('Unknown skill.'); return path.join(this.data, 'skills', sid) }
   private get all() { return this.settings().skills }
   private get(sid: string) { const k = this.all.find((x) => x.id === sid); if (!k) throw new Error('That skill is gone.'); return k }

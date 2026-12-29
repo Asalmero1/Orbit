@@ -41,6 +41,8 @@ export const codex: Start = async (o) => {
   const add = (name: string, c: { command: string; args: string[]; env?: Record<string, string> }) => { const k = `mcp_servers.${name.replace(/[^\w-]/g, '_')}`; extra.push('-c', `${k}.command=${toml(c.command)}`, '-c', `${k}.args=[${c.args.map(toml).join(', ')}]`, '-c', `${k}.tool_timeout_sec=86400`); if (c.env) extra.push('-c', `${k}.env=${env(c.env)}`) }
   if (o.bridge.config) add('orbit', o.bridge.config)
   for (const s of o.bridge.servers) add(s.name, s)
+  // Bypass keeps the sandbox but opens the network. What still leaves it goes through Orbit, which refuses a push.
+  if (o.auto === 'bypass' && !o.readOnly) extra.push('-c', 'sandbox_workspace_write.network_access=true')
   const s = await CodexServer.open(o.cwd, extra)
   let text = '', turn = '', open = false, ended = false, base = -1; const files = new Map<string, any[]>()
   const end = (f: () => void) => { if (ended) return; ended = true; open = false; f(); stopTree(s.p) }

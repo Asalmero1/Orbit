@@ -3,14 +3,14 @@ import type { Mood } from '../shared'
 import { Engine, mul, rx, ry } from './engine'
 
 export interface Being { id: string; tint: string; mood: Mood; sec: number }
-export interface View { core: boolean; mood: Mood; phase: '' | 'waking' | 'born'; beings: Being[]; sectors: number; sec: number; far: boolean; panel: boolean; form: boolean; follow: boolean; visible: boolean }
+export interface View { core: boolean; mood: Mood; phase: '' | 'waking' | 'born'; beings: Being[]; links?: [string, string][]; sectors: number; sec: number; far: boolean; panel: boolean; form: boolean; follow: boolean; visible: boolean }
 export const TOP = 64
 const FIRST = [[0, 0], [1.42, 0.3], [0.16, 1.24], [1.56, 1.46]]
 const place = (k: number) => (k < 4 ? FIRST[k] : [(k % 2 ? 1.5 : 0) + ((k >> 1) % 2 ? 0.14 : 0), (k >> 1) * 1.22 + (k % 2 ? 0.26 : 0)])
 
 export class Scene {
   g: any; private A: Record<string, any> = {}; private raf = 0; private snap = true; private look: [number, number] | null = null
-  private births = new Map<string, number>(); private known: Set<string> | null = null
+  private talk = new Map<string, number>(); private births = new Map<string, number>(); private known: Set<string> | null = null
   private pan = { x: 0, y: 0 }; private zm = 1; private w = 1204; private h = 900; private mq = matchMedia('(prefers-reduced-motion: reduce)')
   private held: { x: number; y: number; t: number } | null = null; private fling: [number, number] | null = null; moved = 0; private pd: { x: number; y: number } | null = null
   v: View = { core: false, mood: 'idle', phase: '', beings: [], sectors: 1, sec: 0, far: false, panel: false, form: false, follow: true, visible: true }
@@ -35,12 +35,27 @@ export class Scene {
     this.lay(); if (v.visible !== old.visible || !this.raf) this.run()
   }
   expect(ids: string[], wait = 0.3) { ids.forEach((id, i) => this.births.set(id, wait + i * 1.3)) }
-  forget() { this.g.chars.slice(1).forEach((c: any) => { c.ts = 0; c.gone = true }); this.A = {}; this.snap = true }
-  pulse(a: string, b: string) { for (const id of [a, b]) { const c = id === 'orbit' ? this.g.chars[0] : this.A[id]; if (!c) continue; c.vp += 4; c.burst = 0.5; if (id !== 'orbit') { c.hot = true; setTimeout(() => { c.hot = false }, 1600) } } }
+  forget() { this.g.chars.slice(1).forEach((c: any) => { c.ts = 0; c.gone = true }); this.A = {}; this.snap = true; this.talk.clear(); this.g.links = []; this.g.sent = [] }
+  /** One sends something to the other. Two agents get a link for it, which stays a little after the last word. */
+  pulse(a: string, b: string) {
+    if (!this.v.core || a === b) return
+    if (a !== 'orbit' && b !== 'orbit') { const k = [a, b].sort().join(' '); this.talk.set(k, performance.now() + 9000); setTimeout(() => { if (this.g.chars.length) this.lay() }, 9100); this.lay() }
+    this.g.send(a, b)
+  }
+  /** Links between agents: those who share a goal, and those who just talked. */
+  private bind() {
+    const g = this.g, now = performance.now(), want = new Set((this.v.links || []).map((l) => [...l].sort().join(' ')))
+    for (const [k, t] of this.talk) if (t > now) want.add(k); else this.talk.delete(k)
+    for (const l of g.links) l.on = this.v.core && want.delete(`${l.a} ${l.b}`)
+    if (this.v.core) for (const k of want) { const [a, b] = k.split(' '); g.links.push({ a, b, g: 0, on: true }) }
+  }
   hover(id: string, on: boolean) { if (this.A[id]) this.A[id].hot = on }
   poke() { if (this.moved > 6) { this.moved = 0; return false } const m = this.g.chars[0]; m.vp = this.v.core ? 9 : 4; if (!this.v.core) m.burst = 0.3; return true }
 
-  private spot(i: number, n: number) { const L = n > 4 ? [15, 40, 65] : [22, 60], R = n > 5 ? [15, 40, 65] : [22, 60], r = i >> 1; return i === 4 ? [13, L[2]] : i === 5 ? [87, R[2]] : i % 2 ? [87, R[r]] : [13, L[r]] }
+  private spot(i: number, n: number) {
+    // Only old boards can have more than six in one place.
+    if (n > 6) return [i % 2 ? 87 : 13, 12 + (i >> 1) * (56 / (Math.ceil(n / 2) - 1))]
+    const L = n > 4 ? [15, 40, 65] : [22, 60], R = n > 5 ? [15, 40, 65] : [22, 60], r = i >> 1; return i === 4 ? [13, L[2]] : i === 5 ? [87, R[2]] : i % 2 ? [87, R[r]] : [13, L[r]] }
   private centre(k: number) { const p = place(k); return { x: p[0] * this.w, y: p[1] * (this.h - TOP) } }
   private view() {
     const { w } = this, h = this.h - TOP, v = this.v, free = w - (v.panel ? 404 : 0), pan = this.pan
@@ -66,6 +81,7 @@ export class Scene {
     }
     for (const id of Object.keys(this.A)) if (!seen.has(id)) { this.A[id].ts = 0; this.A[id].gone = true; if (this.A[id].s < 1) delete this.A[id] }
     g.chars = g.chars.filter((c: any) => !(c.gone && c.s < 1))
+    this.bind()
     const t = this.view(); K.tx = t.x; K.ty = t.y; K.tz = t.z; K.tox = t.ox; K.toy = t.oy
     if (this.snap) { this.snap = false; Object.assign(K, { x: t.x, y: t.y, z: t.z, ox: t.ox, oy: t.oy, vx: 0, vy: 0, vz: 0, vox: 0, voy: 0 }); g.nodes.forEach((n: any) => { n.g = n.on ? 1 : 0 }); g.chars.forEach((c: any) => { if (c.bn !== null || c.wk !== null) return; c.x = c.tx; c.y = c.ty; c.s = c.ts; c.vx = c.vy = c.vs = 0; c.life = c.tlife; c.grow = c.ts > 0 ? 1 : 0 }); if (m.wk === null) g.lit = v.core ? 1 : 0 }
     if (this.mq.matches || !this.raf) this.still()

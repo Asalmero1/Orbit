@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { clip } from '../store'
+import os from 'node:os'
+import type { Model } from '../../shared'
 import { childEnv, lines, stopTree, which } from '../shell'
 import type { ApprovalRequest, Start } from './types'
 
@@ -12,6 +14,25 @@ export function readTool(name: string, input: any, cwd: string): ApprovalRequest
   const what = input.file_path || input.path || input.pattern || input.query || input.url || input.description || ''
   const shown = clip(what.startsWith?.('/') ? rel(what) : String(what), 90)
   return { kind: 'tool', paths: [input.file_path || input.path].filter((f) => typeof f === 'string'), title: `Use ${name.replace(/^mcp__(.+?)__/, '$1: ')}?`, code: clip(JSON.stringify(input, null, 1), 4000), key: `tool:${name}`, summary: `${({ Read: 'Read', Grep: 'Searched', Glob: 'Listed', WebFetch: 'Opened', WebSearch: 'Searched the web for', Agent: 'Asked a helper:' } as Record<string, string>)[name] || name.replace(/^mcp__(.+?)__/, '$1: ').replaceAll('_', ' ')} ${shown}`.trim() }
+}
+
+/** Asks Claude Code which models this account can use. Nothing is sent to a model, so it costs nothing. */
+export async function claudeModels(): Promise<Model[]> {
+  // Older versions do not answer. These names always mean the newest of each kind.
+  const plain = ['fable', 'opus', 'sonnet', 'haiku'].map((x): Model => ({ id: x, name: x[0].toUpperCase() + x.slice(1) })), bin = await which('claude'); if (!bin) return []
+  const p = spawn(bin, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config'], { cwd: os.homedir(), stdio: ['pipe', 'pipe', 'ignore'], detached: true, env: await childEnv() })
+  const list = await new Promise<any[]>((ok) => {
+    const timer = setTimeout(() => ok([]), 20_000), end = (v: any[]) => { clearTimeout(timer); ok(v) }
+    p.on('error', () => end([])); p.on('close', () => end([])); p.stdin.on('error', () => {})
+    lines(p.stdout, (l) => { try { const m = JSON.parse(l); if (m.type === 'control_response') end(m.response?.response?.models || []) } catch { /* not for us */ } })
+    p.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }) + '\n')
+  })
+  stopTree(p)
+  // A short name such as "opus" moves on with each release. The full one stays what the person chose.
+  const full = (m: any) => (/^[a-z]+$/.test(m.value) ? m.resolvedModel || m.value : m.value), first = list.find((m) => m.value === 'default'), out = new Map<string, Model>()
+  for (const m of list) if (m !== first && m.value) { const id = full(m); if (!out.has(id)) out.set(id, { id, name: m.displayName || id, main: !!first && id === first.resolvedModel }) }
+  const all = [...out.values()], kind = (m: Model) => m.name.split(' ')[0], kinds = [...new Set(all.map(kind))]
+  return all.length ? kinds.flatMap((k) => all.filter((m) => kind(m) === k)) : plain
 }
 
 export const claude: Start = async (o) => {

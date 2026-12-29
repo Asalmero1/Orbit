@@ -3,7 +3,7 @@
 const { spawn } = require('node:child_process'), fs = require('node:fs'), rl = require('node:readline')
 const a = process.argv.slice(2), arg = (n) => (a.includes(n) ? a[a.indexOf(n) + 1] : undefined)
 if (a[0] === '--version') { console.log('2.1.358 (Claude Code)'); process.exit() }
-if (a[0] === 'auth') { console.log('{"loggedIn":true}'); process.exit() }
+if (a[0] === 'auth') { console.log('{"loggedIn":true,"subscriptionType":"max"}'); process.exit() }
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n'), sid = arg('--resume') || 'sess-' + process.pid
 if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(a) + '\n')
 let mcp, n = 1; const wait = new Map()
@@ -17,7 +17,7 @@ const use = async (name, input, act) => { const id = 'tu' + n++; out({ type: 'as
 async function turn(text) {
   out({ type: 'system', subtype: 'init', session_id: sid, mcp_servers: [] })
   let structured
-  if (arg('--json-schema')) structured = text.includes('Review this change') ? (fs.existsSync('fixed.txt') ? { notes: '', ok: true } : { notes: 'Create fixed.txt', ok: false }) : text.includes('BOTH') ? { reply: 'One each.', tasks: [{ id: 't1', title: 'Write api', detail: 'WRITE api.txt', project: 'Backend', agent: 'Bo', role: 'API', deps: [], review: false }, { id: 't2', title: 'Write app', detail: 'WRITE app.txt', project: 'Phone', agent: 'Bo', role: 'iOS', deps: ['t1'], review: false }] } : { reply: 'Two steps.', tasks: [{ id: 't1', title: 'Write api', detail: 'WRITE api.txt', agent: '', role: 'API', deps: [], review: false }, { id: 't2', title: 'Write app', detail: 'WRITE app.txt', agent: '', role: 'iOS', deps: ['t1'], review: false }] }
+  if (arg('--json-schema')) structured = text.includes('Review this change') ? (fs.existsSync('fixed.txt') ? { notes: '', ok: true } : { notes: 'Create fixed.txt', ok: false }) : text.includes('TOGETHER') ? { reply: 'All at once.', tasks: [['Ada', 'api', 'Bo'], ['Bo', 'app', ''], ['Cy', 'docs', '']].map(([agent, f, to], i) => ({ id: 't' + i, title: 'Write ' + f, detail: `WRITE ${f}.txt\nLONG${to ? `\nMATE ${to}` : ''}`, agent, role: 'Dev', deps: [], review: false })) } : text.includes('BOTH') ? { reply: 'One each.', tasks: [{ id: 't1', title: 'Write api', detail: 'WRITE api.txt', project: 'Backend', agent: 'Bo', role: 'API', deps: [], review: false }, { id: 't2', title: 'Write app', detail: 'WRITE app.txt', project: 'Phone', agent: 'Bo', role: 'iOS', deps: ['t1'], review: false }] } : { reply: 'Two steps.', tasks: [{ id: 't1', title: 'Write api', detail: 'WRITE api.txt', agent: '', role: 'API', deps: [], review: false }, { id: 't2', title: 'Write app', detail: 'WRITE app.txt', agent: '', role: 'iOS', deps: ['t1'], review: false }] }
   if (!cfg) text = 'plan'
   for (const m of text.matchAll(/WRITE (\S+)/g)) await use('Write', { file_path: process.cwd() + '/' + m[1], content: 'hello\n' }, () => fs.writeFileSync(m[1], 'hello\n'))
   for (const m of text.matchAll(/RUN (.+)/g)) await use('Bash', { command: m[1] }, () => { fs.appendFileSync('ran.txt', m[1] + '\n') })
@@ -28,11 +28,14 @@ async function turn(text) {
   if (text.includes('REMEMBER')) await tool('remember', { fact: 'Dates are UTC' })
   if (text.includes('ASK')) say('You said ' + (await tool('ask_person', { question: 'Red or blue?', options: ['Red', 'Blue'] })).content[0].text)
   if (text.includes('TELL')) await tool('message_teammate', { to: 'Orbit', text: 'hi' })
+  if (text.includes('LONG')) { say('working'); await new Promise((r) => setTimeout(r, 4000)) }
+  for (const m of text.matchAll(/MATE (\S+)/g)) { await tool('message_teammate', { to: m[1], text: 'The address is /items' }); await new Promise((r) => setTimeout(r, 4000)) }
   if (text.includes('LOOP')) for (let i = 0; i < 30; i++) { await use('Read', { file_path: process.cwd() + '/a' }); await new Promise((r) => setTimeout(r, 15)) }
   if (text.includes('SLOW')) { say('working'); await new Promise((r) => setTimeout(r, 1500)) }
   if (text.includes('BROKEN')) return out({ type: 'result', subtype: 'success', is_error: true, result: 'Not signed in', session_id: sid })
   say('Done: ' + text.split('\n')[0]); out({ type: 'result', subtype: 'success', is_error: false, result: 'Done', structured_output: structured, session_id: sid, total_cost_usd: 0.25, usage: { input_tokens: 500, output_tokens: 100 } })
 }
+const MODELS = [['default', 'claude-opus-5-6', 'Default (recommended)'], ['opus', 'claude-opus-5-6', 'Opus 5.6'], ['fable', 'claude-fable-5-2', 'Fable 5.2'], ['sonnet', 'claude-sonnet-5-6', 'Sonnet 5.6'], ['claude-opus-5-5', 'claude-opus-5-5', 'Opus 5.5'], ['claude-fable-5-1', 'claude-fable-5-1', 'Fable 5.1'], ['claude-haiku-5-5', 'claude-haiku-5-5', 'Haiku 5.5'], ['claude-sonnet-5-5', 'claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-4-5-20251001', 'claude-haiku-4-5-20251001', 'Haiku 4.5'], ['claude-sonnet-5', 'claude-sonnet-5', 'Sonnet 5'], ['claude-opus-5', 'claude-opus-5', 'Opus 5'], ['claude-fable-5', 'claude-fable-5', 'Fable 5'], ['claude-opus-4-8', 'claude-opus-4-8', 'Opus 4.8'], ['claude-opus-4-7', 'claude-opus-4-7', 'Opus 4.7'], ['claude-opus-4-6', 'claude-opus-4-6', 'Opus 4.6']].map(([value, resolvedModel, displayName]) => ({ value, resolvedModel, displayName }))
 let chain = cfg ? rpc('initialize', {}) : Promise.resolve()
 process.on('SIGINT', () => process.exit(130))
-rl.createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); chain = chain.then(() => turn(m.message.content[0].text)) }).on('close', () => chain.then(() => { mcp?.kill(); process.exit(0) }))
+rl.createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); if (m.type === 'control_request') return out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { models: MODELS } } }); chain = chain.then(() => turn(m.message.content[0].text)) }).on('close', () => chain.then(() => { mcp?.kill(); process.exit(0) }))

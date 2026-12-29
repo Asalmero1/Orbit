@@ -1,8 +1,21 @@
 // Everything the window and the main process both need to know.
 
 export type EngineId = 'claude' | 'codex' | 'local' | 'custom'
-/** ask: approve every edit and command. edit: edits are free, commands ask. alone: only risky actions ask. */
-export type Autonomy = 'ask' | 'edit' | 'alone'
+/** ask: approve every edit and command. edit: edits are free, commands ask. alone: only risky actions ask. bypass: nearly nothing asks. */
+export type Autonomy = 'ask' | 'edit' | 'alone' | 'bypass'
+/** Kinds of steps the person can allow once for a whole sector. `start` marks those a new sector begins with. */
+export type PermitId = 'look' | 'build' | 'files' | 'git' | 'install' | 'web' | 'scripts' | 'apps' | 'tools'
+export const PERMITS: { id: PermitId; name: string; about: string; start?: boolean }[] = [
+  { id: 'look', name: 'Look around', about: 'List, read and search files, and see the Git history: ls, cat, grep, git status, git diff', start: true },
+  { id: 'build', name: 'Build and test', about: 'Compile, test and check the code: xcodebuild, swift test, npm test, make, tsc, pytest', start: true },
+  { id: 'files', name: 'Arrange files', about: 'Create, move and delete files of its copy with commands: mkdir, mv, cp, rm', start: true },
+  { id: 'git', name: 'Use Git in its copy', about: 'Commit, switch branches, stash and undo, in its own copy only. Pushing stays off', start: true },
+  { id: 'install', name: 'Install packages', about: 'npm install, pod install, pip install, brew install. This downloads code from the internet and runs it' },
+  { id: 'web', name: 'Go online', about: 'Open web pages, search the web and send requests with curl' },
+  { id: 'scripts', name: 'Run scripts', about: 'Node, Python, shell and other scripts. A script can do anything, and Orbit cannot see beforehand what it does' },
+  { id: 'apps', name: 'Use the simulator and apps', about: 'Start and control the iOS Simulator, and open files and apps' },
+  { id: 'tools', name: 'Use tool servers', about: 'Every tool of the MCP servers you gave the agent' }
+]
 export type Mood = 'idle' | 'thinking' | 'working' | 'happy' | 'asking' | 'worried' | 'asleep'
 export type RunState = 'idle' | 'queued' | 'thinking' | 'working' | 'waiting' | 'paused' | 'stopped' | 'error'
 export type TaskState = 'todo' | 'doing' | 'blocked' | 'done'
@@ -35,7 +48,7 @@ export interface AgentProfile {
   id: string; name: string; role: string; about: string; engine: EngineId; model: string; auto: Autonomy
   /** The folder the person chose: one project, or several side by side. */
   folder: string; projects: string[]
-  sector: string; tint: string; command?: string; tools: string[]; skills: string[]
+  tint: string; command?: string; tools: string[]; skills: string[]
   capTokens: number; capUsd: number; createdAt: number
 }
 export interface Agent extends AgentProfile {
@@ -57,7 +70,6 @@ export interface Memory { id: string; text: string; /** Empty for every project.
 export interface Schedule { id: string; name: string; agent: string; project: string; prompt: string; every: 'hour' | 'day' | 'weekday' | 'week'; time: string; day: number; on: boolean; until?: string; last?: number; lastResult?: string }
 /** One line of the team log. */
 export interface Note { at: number; who: string; kind: 'you' | 'say' | 'tool' | 'note' | 'error'; text: string; ok?: boolean }
-export interface Sector { id: string; name: string }
 export interface Brain { engine: EngineId; model: string }
 export interface McpServer { id: string; name: string; command: string; args: string[] }
 /** Skills the person wrote keep their text here. Imported ones are folders, and only their description is kept. */
@@ -68,19 +80,35 @@ export interface SkillView extends SkillFound { text: string; license: string; f
 export interface Recipe { id: string; name: string; text: string }
 
 export interface Settings {
-  follow: boolean; notify: boolean; speak: boolean; dock: boolean; reviewPlans: boolean; awake: boolean; recipes: Recipe[]; localUrl: string; localModel: string; hasLocalKey: boolean
+  follow: boolean; notify: boolean; speak: boolean; dock: boolean; reviewPlans: boolean
+  /** Finished changes go into the person's folder by themselves, uncommitted. Off, each one waits for a yes. */
+  direct: boolean
+  /** What every agent here may do without asking, and whether all of them skip nearly every question. */
+  allow: PermitId[]; bypass: boolean
+  awake: boolean; recipes: Recipe[]; localUrl: string; localModel: string; hasLocalKey: boolean
+  /** Engines the person disconnected from Orbit. Their tools stay signed in. */
+  off: EngineId[]
   limits: { loops: boolean; spend: boolean; silent: boolean; dayUsd: number }
   mcp: McpServer[]; skills: Skill[]
 }
-export interface EngineStatus { id: EngineId; installed: boolean; signedIn: boolean | null; version: string; detail: string; models: string[] }
+/** `main` marks the one an engine takes when nobody chose. */
+export interface Model { id: string; name: string; main?: boolean }
+export interface EngineStatus { id: EngineId; installed: boolean; signedIn: boolean | null; version: string; detail: string; models: Model[] }
 
-/** Everything on this computer: Orbit, the agents and the projects they bring. */
+/** The settings each sector has for itself. The others are the same everywhere. */
+export const SECTOR_KEYS = ['reviewPlans', 'direct', 'allow', 'bypass', 'recipes', 'localModel', 'limits', 'mcp', 'skills'] as const
+export type SectorConfig = Pick<Settings, (typeof SECTOR_KEYS)[number]>
+/** What the window shows of every sector, also of those it is not in. */
+export interface SectorView { id: string; name: string; awake: boolean; busy: boolean; waiting: number; agents: { id: string; tint: string; mood: Mood }[] }
+
+/** Everything in one sector: its Orbit, its agents and the projects they bring. */
 export interface Space {
   projects: Repo[]; brain: Brain | null; core: { state: RunState; says: string }
-  agents: Agent[]; sectors: Sector[]; tasks: Task[]; plan: Plan | null; asks: Ask[]; answered: Answered[]; messages: Message[]; memories: Memory[]; schedules: Schedule[]; orbitDays: Day[]; feed: Note[]
+  agents: Agent[]; tasks: Task[]; plan: Plan | null; asks: Ask[]; answered: Answered[]; messages: Message[]; memories: Memory[]; schedules: Schedule[]; orbitDays: Day[]; feed: Note[]
 }
 export interface Folder { path: string; name: string; projects: { id: string; name: string; localOnly: boolean }[] }
-export interface Snapshot { space: Space; recent: { path: string; name: string }[]; settings: Settings; engines: EngineStatus[]; checking: boolean; platform: string; version: string }
+/** `space` and `settings` are those of the sector on screen, `here`. */
+export interface Snapshot { here: string; sectors: SectorView[]; space: Space; recent: { path: string; name: string }[]; settings: Settings; engines: EngineStatus[]; checking: boolean; platform: string; version: string }
 
 export type Pushed = { kind: 'state'; state: Snapshot } | { kind: 'pulse'; from: string; to: string } | { kind: 'open'; screen: string; agent?: string } | { kind: 'speak'; text: string }
 export const today = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }

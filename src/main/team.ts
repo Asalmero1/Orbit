@@ -1,13 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { ENGINE_NAMES, isBusy, PALETTE, SECTOR_SIZE, today, type Agent, type AgentProfile, type Ask, type Autonomy, type Brain, type Change, type EngineId, type LogEntry, type Plan, type Repo, type Schedule, type Settings, type Space, type Task, type Work } from '../shared'
+import { ENGINE_NAMES, isBusy, PALETTE, PERMITS, SECTOR_SIZE, today, type Agent, type AgentProfile, type Ask, type Autonomy, type Brain, type Change, type EngineId, type LogEntry, type PermitId, type Plan, type PlanTask, type Repo, type Schedule, type Settings, type Space, type Task, type Work } from '../shared'
 import { openChannel } from './bridge-host'
 import { ENGINES } from './engines'
 import type { Approval, ApprovalRequest, EngineEvent, Run } from './engines/types'
 import { buildErrors, errorCode, errorText, suggestCheck } from './builds'
 import * as git from './git'
 import { agentSystem, PLAN_SCHEMA, planPrompt, REVIEW_SCHEMA, reviewPrompt, taskPrompt } from './prompts'
+import { exposes, grave, needs, unwrap } from './permits'
 import { flagsOf, forbidden, inside, isGitInternal, isSecret, risky } from './risk'
 import { childEnv, run as exec } from './shell'
 import { readSkill } from './skills'
@@ -20,19 +21,24 @@ const REPEATS = 6, FAILURES = 10, SILENT_MS = 12 * 60_000, SILENT_BUSY_MS = 45 *
 export interface Host {
   settings(): Settings; local(): { url: string; key: string }
   changed(): void; pulse(from: string, to: string): void; notify(title: string, body: string, screen: string, agent?: string): void
+  /** Whether the person keeps this project local only somewhere else. */
+  permit?(ids: PermitId[]): void; isPrivate?(project: string): boolean
 }
 interface Live {
   run: Run | null; task?: Task; at: number; busy: Set<string>; last: string; same: number; failed: number; sent: number; partial: LogEntry | null; queue: string[]
   close(): void; ended: boolean; reason?: 'person' | 'step' | 'limit' | 'closing' | 'removed'; settle(r: { ok: boolean; text: string; data?: unknown }): void
 }
 const busy = isBusy
+// One at a time for each folder, in every sector: a copy never sees a change that is half in.
+const lanes = new Map<string, Promise<unknown>>()
+const lane = <T>(folder: string, f: () => Promise<T>): Promise<T> => { const p = (lanes.get(folder) || Promise.resolve()).then(f); lanes.set(folder, p.catch(() => {})); return p }
 const repoId = (root: string) => createHash('sha256').update(root).digest('hex').slice(0, 16)
-const blank = (): Space => ({ projects: [], brain: null, core: { state: 'idle', says: '' }, agents: [], sectors: [{ id: 'main', name: 'Core' }], tasks: [], plan: null, asks: [], answered: [], messages: [], memories: [], schedules: [], orbitDays: [], feed: [] })
+const blank = (): Space => ({ projects: [], brain: null, core: { state: 'idle', says: '' }, agents: [], tasks: [], plan: null, asks: [], answered: [], messages: [], memories: [], schedules: [], orbitDays: [], feed: [] })
 
 export class Team {
   space: Space = blank()
   private ready = false; private live = new Map<string, Live>(); private answers = new Map<string, (a: string) => void>()
-  private allowed = new Map<string, Set<string>>(); private mail = new Map<string, string[]>()
+  private allowed = new Map<string, Set<string>>(); private open = new Map<string, { a: Agent; r: ApprovalRequest }>(); private mail = new Map<string, string[]>()
   private timer: NodeJS.Timeout | null = null; private brainRun: Run | null = null; private clock: NodeJS.Timeout
   private data: string
   constructor(data: string, private host: Host) {
@@ -71,7 +77,7 @@ export class Team {
       if (p.agents.some((x) => x.name.toLowerCase() === a.name.toLowerCase())) a.name = `${a.name} ${p.agents.length + 1}`
       const from = path.join(dir, 'agents', a.id), to = path.join(this.data, 'agents', a.id, pid)
       if (fs.existsSync(from)) { fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 }); fs.renameSync(from, to) }
-      p.agents.push({ ...a, folder: r.path, projects: [pid], project: pid, sector: this.place(), tripped: a.tripped === 'conflict' ? undefined : a.tripped, work: base ? [{ project: pid, changed: a.changed, branch: branch || '', task: a.task, base, change, conflict: a.tripped === 'conflict' || undefined }] : [] })
+      p.agents.push({ ...a, folder: r.path, projects: [pid], project: pid, tripped: a.tripped === 'conflict' ? undefined : a.tripped, work: base ? [{ project: pid, changed: a.changed, branch: branch || '', task: a.task, base, change, conflict: a.tripped === 'conflict' || undefined }] : [] })
     }
     for (const k of ['tasks', 'memories', 'schedules'] as const) p[k].push(...(b[k] || []).map((x: object) => ({ ...x, project: pid })))
     p.messages.push(...(b.messages || [])); p.answered.push(...(b.answered || [])); if (!p.orbitDays.length) p.orbitDays = b.orbitDays || []
@@ -95,7 +101,7 @@ export class Team {
       }
       const base = path.basename(d.root), taken = (n: string) => this.p.projects.some((r) => r.name.toLowerCase() === n.toLowerCase())
       let name = taken(base) ? `${path.basename(path.dirname(d.root))}/${base}` : base; for (let i = 2; taken(name); i++) name = `${base} ${i}`
-      this.p.projects.push({ id: rid, path: d.root, name, branch: d.branch, dirty: d.dirty, localOnly: false, check: suggestCheck(d.root), auto: true })
+      this.p.projects.push({ id: rid, path: d.root, name, branch: d.branch, dirty: d.dirty, localOnly: this.host.isPrivate?.(rid) || false, check: suggestCheck(d.root), auto: true })
     }
     if (!ids.length) throw new Error(bad)
     return [...new Set(ids)]
@@ -108,9 +114,11 @@ export class Team {
   }
   /** Projects with work in progress stay until it is merged or discarded. */
   private assign(a: Agent, ids: string[]) { a.projects = [...new Set([...ids, ...a.work.filter((w) => w.changed).map((w) => w.project), ...(isBusy(a) ? [a.project] : [])])]; if (!a.projects.includes(a.project)) { a.project = a.projects[0]; a.session = undefined } }
+  /** Who works on a project with a model that is not on this computer. */
+  outside(pid: string) { return this.p.agents.filter((a) => a.engine !== 'local' && a.projects.includes(pid)).map((a) => a.name) }
   setProject(pid: string, v: { localOnly?: boolean; check?: string; again?: boolean }) {
     const r = this.repo(pid)
-    if (v.localOnly) { const out = this.p.agents.filter((a) => a.engine !== 'local' && a.projects.includes(pid)); if (out.length) throw new Error(`Move ${out.map((a) => a.name).join(', ')} to the local model first.`) }
+    if (v.localOnly) { const out = this.outside(pid); if (out.length) throw new Error(`Move ${out.join(', ')} to the local model first.`) }
     if (v.localOnly !== undefined) r.localOnly = v.localOnly; if (v.check !== undefined) { r.check = v.check; r.auto = false; r.stuck = undefined } if (v.again) r.stuck = undefined; this.changed()
   }
 
@@ -128,13 +136,17 @@ export class Team {
 
   // ---- orchestrator --------------------------------------------------------------------------
 
-  private check(engine: EngineId, projects: string[]) { const r = engine !== 'local' && this.p.projects.find((x) => x.localOnly && projects.includes(x.id)); if (r) throw new Error(`${r.name} is local only, so its code cannot go to an outside model.`) }
-  wake(b: Brain) { if (b.engine === 'custom') throw new Error('Orbit needs an engine that can plan.'); this.p.brain = b; this.p.core = { state: 'idle', says: '' }; this.changed() }
+  private off(e: EngineId) { return !!this.host.settings().off?.includes(e) }
+  /** Whether something runs on this engine right now. */
+  uses(e: EngineId) { return [...this.live.keys()].some((x) => this.p.agents.find((a) => a.id === x)?.engine === e) || (!!this.brainRun || this.p.core.state === 'thinking') && this.p.brain?.engine === e }
+  private connected(e: EngineId) { if (this.off(e)) throw new Error(`${ENGINE_NAMES[e]} is disconnected. Connect it in Settings, or choose another engine.`) }
+  private check(engine: EngineId, projects: string[]) { this.connected(engine); const r = engine !== 'local' && this.p.projects.find((x) => x.localOnly && projects.includes(x.id)); if (r) throw new Error(`${r.name} is local only, so its code cannot go to an outside model.`) }
+  wake(b: Brain) { if (b.engine === 'custom') throw new Error('Orbit needs an engine that can plan.'); this.connected(b.engine); if (this.brainRun || this.p.core.state === 'thinking') throw new Error('Orbit is still thinking. Stop it before you change its engine.'); this.p.brain = b; this.p.core = { state: 'idle', says: '' }; this.changed() }
   sleep() { if (this.running) throw new Error('Stop the agents before you disconnect Orbit.'); this.p.brain = null; this.p.core = { state: 'idle', says: '' }; this.changed() }
 
   /** A single read-only question to the orchestrator's engine. */
   private async think(engine: EngineId, model: string, prompt: string, schema: Record<string, unknown>, cwd: string, also: string[] = []): Promise<{ data: any; text: string }> {
-    const left = this.moneyLeft()
+    this.connected(engine); const left = this.moneyLeft()
     return new Promise((ok, no) => {
       ENGINES[engine]({ cwd, also, prompt, system: 'You coordinate coding agents. Answer only with the requested JSON.', model, auto: 'ask', readOnly: true, schema, maxUsd: left, bridge: { config: null, servers: [] }, local: this.host.local(), approve: async () => ({ allow: false }), callTool: async () => '',
         on: (e) => { if (e.type === 'usage') this.spend(null, e); if (e.type === 'done') { this.brainRun = null; ok({ data: e.data, text: e.text }) } if (e.type === 'error') { this.brainRun = null; no(new Error(e.message)) } if (e.type === 'stopped') { this.brainRun = null; no(new Error('Stopped.')) } }
@@ -181,37 +193,37 @@ export class Team {
   /** Generates the agents the plan needs and starts it. */
   startPlan(plan: Plan) {
     const p = this.p, ids = new Map<string, string>(), made = new Map<string, string>()
+    const named = (t: PlanTask) => (t.agent && p.agents.some((a) => a.id === t.agent && a.projects.includes(t.project)) ? t.agent : undefined), keyOf = (t: PlanTask) => `${t.role.toLowerCase()}|${t.engine}|${t.project}`, has = (pid: string) => p.agents.filter((a) => a.projects.includes(pid))
+    // A sector holds a few agents. Projects nobody has yet go first; for the rest a teammate steps in.
+    const wanted = [...new Map(plan.tasks.filter((t) => !named(t)).map((t) => [keyOf(t), t.project])).entries()].sort((x, y) => +!!has(x[1]).length - +!!has(y[1]).length), fits = new Map(wanted.slice(0, Math.max(0, SECTOR_SIZE - p.agents.length))), over = new Map<string, string>()
+    for (const [key, pid] of wanted) if (!fits.has(key)) { const like = [...fits].find((x) => x[1] === pid)?.[0]; if (!has(pid).length && !like) throw new Error(`This sector is full, and nobody in it has ${this.repo(pid).name}. Remove an agent or use another sector.`); over.set(key, has(pid)[0]?.id || `new:${like}`) }
+    const later: { task: Task; key: string }[] = []
     for (const t of plan.tasks) {
-      let who = t.agent && p.agents.some((a) => a.id === t.agent && a.projects.includes(t.project)) ? t.agent : undefined
-      if (!who) { const key = `${t.role.toLowerCase()}|${t.engine}|${t.project}`; who = made.get(key); if (!who) { who = this.make({ role: t.role, engine: t.engine, folder: this.repo(t.project).path, projects: [t.project], model: t.engine === p.brain?.engine ? p.brain.model : '' }).id; made.set(key, who) } }
+      const key = keyOf(t); let who = named(t), stand = who ? undefined : over.get(key)
+      if (stand && !stand.startsWith('new:')) who = stand
+      if (!who && !stand) { who = made.get(key); if (!who) { who = this.make({ role: t.role, engine: t.engine, folder: this.repo(t.project).path, projects: [t.project], model: t.engine === p.brain?.engine ? p.brain.model : '' }).id; made.set(key, who) } }
       const tid = id(); ids.set(t.id, tid)
-      p.tasks.push({ id: tid, title: t.title, detail: t.detail, agent: who, project: t.project, state: 'todo', deps: t.deps.map((x) => ids.get(x)!).filter(Boolean), wait: '', goal: plan.goal, review: t.review, at: Date.now() })
+      const task: Task = { id: tid, title: t.title, detail: t.detail, agent: who || '', project: t.project, state: 'todo', deps: t.deps.map((x) => ids.get(x)!).filter(Boolean), wait: '', goal: plan.goal, review: t.review, at: Date.now() }
+      p.tasks.push(task); if (!who) later.push({ task, key: stand!.slice(4) })
     }
+    for (const x of later) x.task.agent = made.get(x.key)!
     p.plan = null; p.core.says = 'On it.'; this.tell('orbit', 'note', `Started ${plan.tasks.length} task${plan.tasks.length > 1 ? 's' : ''}: ${plan.tasks.map((t) => t.title).join(', ')}`); if (p.tasks.length > 300) p.tasks = p.tasks.slice(-300)
     this.changed(); this.next()
   }
 
-  // ---- agents and sectors --------------------------------------------------------------------
+  // ---- agents --------------------------------------------------------------------------------
 
   async generate(v: Partial<AgentProfile> & { role: string; engine: EngineId }) {
     if (!v.folder) throw new Error('Choose a project folder for the agent.')
     return this.make({ ...v, folder: v.folder, projects: await this.look(v.folder) })
   }
-  /** A sector with room, or a new one. */
-  private place(want?: string) {
-    const p = this.p, room = (s: string) => p.agents.filter((a) => a.sector === s).length < SECTOR_SIZE
-    let sector = want && p.sectors.some((s) => s.id === want) && room(want) ? want : p.sectors.find((s) => room(s.id))?.id
-    if (!sector) { sector = id(); p.sectors.push({ id: sector, name: `Sector ${p.sectors.length + 1}` }) }
-    return sector
-  }
   private make(v: Partial<AgentProfile> & { role: string; engine: EngineId; folder: string; projects: string[] }): Agent {
     const p = this.p; this.check(v.engine, v.projects)
-    if (p.agents.length >= 60) throw new Error('A team can have up to 60 agents.')
+    if (p.agents.length >= SECTOR_SIZE) throw new Error(`This sector is full: it holds ${SECTOR_SIZE} agents. Open another sector or remove an agent.`)
     const taken = new Set(p.agents.map((a) => a.name.toLowerCase())), base = v.name?.trim() || NAMES.find((n) => !taken.has(n.toLowerCase())) || `Agent ${p.agents.length + 1}`
     if (taken.has(base.toLowerCase()) || base.toLowerCase() === 'orbit') throw new Error(`There is already someone called ${base}.`)
-    const sector = this.place(v.sector)
-    const used = (t: string) => p.agents.filter((a) => a.sector === sector && a.tint === t).length
-    const a: Agent = { id: id(), name: clip(base, 24), role: clip(v.role.trim().replaceAll('_', ' ').replace(/^[a-z](?![A-Z])/, (c) => c.toUpperCase()) || 'Developer', 30), about: v.about || '', engine: v.engine, model: v.model || '', auto: v.auto || 'ask', folder: v.folder, projects: v.projects, project: v.projects[0], work: [], sector, tint: PALETTE.some((c) => c[0] === v.tint) ? v.tint! : [...TINTS].sort((x, y) => used(x) - used(y))[0], command: v.command, tools: v.tools || [], skills: v.skills || [], capTokens: v.capTokens || 0, capUsd: v.capUsd || 0, createdAt: Date.now(), state: 'idle', status: 'Ready', mood: 'idle', task: '', log: [], raw: '', context: 0, days: [], changed: 0 }
+    const used = (t: string) => p.agents.filter((a) => a.tint === t).length
+    const a: Agent = { id: id(), name: clip(base, 24), role: clip(v.role.trim().replaceAll('_', ' ').replace(/^[a-z](?![A-Z])/, (c) => c.toUpperCase()) || 'Developer', 30), about: v.about || '', engine: v.engine, model: v.model || '', auto: v.auto || 'ask', folder: v.folder, projects: v.projects, project: v.projects[0], work: [], tint: PALETTE.some((c) => c[0] === v.tint) ? v.tint! : [...TINTS].sort((x, y) => used(x) - used(y))[0], command: v.command, tools: v.tools || [], skills: v.skills || [], capTokens: v.capTokens || 0, capUsd: v.capUsd || 0, createdAt: Date.now(), state: 'idle', status: 'Ready', mood: 'idle', task: '', log: [], raw: '', context: 0, days: [], changed: 0 }
     p.agents.push(a); this.history('generated', { agent: a.name, engine: a.engine }); this.changed()
     return a
   }
@@ -221,9 +233,10 @@ export class Team {
     if (v.name && this.p.agents.some((x) => x.id !== aid && x.name.toLowerCase() === v.name!.trim().toLowerCase())) throw new Error('That name is taken.')
     if (v.tint && !PALETTE.some((c) => c[0] === v.tint)) v.tint = undefined
     if (v.folder && v.folder !== a.folder) { if (busy(a)) throw new Error(`Stop ${a.name} before changing its folder.`); const ids = await this.look(v.folder); this.check(v.engine || a.engine, ids); a.folder = v.folder; this.assign(a, ids) }
-    if (v.engine && v.engine !== a.engine) a.session = undefined
+    if (v.engine && v.engine !== a.engine) { a.session = undefined; a.context = 0 }
     for (const k of keys) if (v[k] !== undefined) (a as any)[k] = v[k]
     if (a.tripped && !busy(a)) { a.tripped = undefined }
+    if (v.auto) this.recheck()
     this.changed()
   }
   async remove(aid: string) {
@@ -233,10 +246,6 @@ export class Team {
     await new Promise((r) => setTimeout(r, live ? 800 : 0))
     fs.rmSync(path.join(this.data, 'agents', aid), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); this.changed()
   }
-  addSector(name: string) { const s = { id: id(), name: clip(name.trim() || `Sector ${this.p.sectors.length + 1}`, 24) }; this.p.sectors.push(s); this.changed(); return s }
-  renameSector(sid: string, name: string) { const s = this.p.sectors.find((x) => x.id === sid); if (s && name.trim()) s.name = clip(name.trim(), 24); this.changed() }
-  removeSector(sid: string) { if (this.p.agents.some((a) => a.sector === sid)) throw new Error('Move its agents first.'); if (this.p.sectors.length > 1) this.p.sectors = this.p.sectors.filter((s) => s.id !== sid); this.changed() }
-  move(aid: string, sid: string) { if (this.p.agents.filter((a) => a.sector === sid).length >= SECTOR_SIZE) throw new Error('That sector is full.'); this.agent(aid).sector = sid; this.changed() }
 
   // ---- work ----------------------------------------------------------------------------------
 
@@ -291,25 +300,28 @@ export class Team {
     const p = this.p, l: Live = { run: null, task: t, at: Date.now(), busy: new Set(), last: '', same: 0, failed: 0, sent: 0, partial: null, queue: [], close: () => {}, ended: false, settle: () => {} }
     this.live.set(a.id, l); t.state = 'doing'; t.wait = ''; if (a.project !== t.project) { a.project = t.project; a.session = undefined; a.context = 0 } a.task = t.title; a.state = 'queued'; a.status = 'Getting its copy ready'; a.mood = 'thinking'; a.stopping = false
     if (!follow) this.log(a, { kind: 'note', text: `New task: ${t.title}` })
-    this.changed()
+    this.changed(); if (t.goal && !follow) this.host.pulse('orbit', a.id)
     try {
       const r = this.repo(t.project), w = this.work(a, r.id), copy = this.copy(a, r.id); this.settle(a, w); this.check(a.engine, [r.id]); w.branch = `orbit/${a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || a.id}`
       let base = w.change?.base || w.base, includes = w.change?.includes || []
-      if (!fs.existsSync(path.join(copy, '.git'))) { await git.makeCopy(r.path, copy, w.branch); base = (await git.describe(copy)).head; a.session = undefined }
+      if (!fs.existsSync(path.join(copy, '.git'))) { await lane(r.path, () => git.makeCopy(r.path, copy, w.branch)); base = (await git.describe(copy)).head; a.session = undefined }
       else if (!w.conflict && base) { const head = await git.record(r.path, copy, `Unfinished: ${t.title}`); this.keep(a, w, await git.changeBetween(copy, base, head), includes) }
-      if (!w.changed && !w.conflict) { base = await git.refresh(r.path, copy, w.branch); includes = [] }
+      if (!w.changed && !w.conflict) { base = await lane(r.path, () => git.refresh(r.path, copy, w.branch)); includes = [] }
       if (!follow) a.session = undefined
       const names: string[] = [], news: string[] = []
       for (const d of deps) {
         const o = p.agents.find((x) => x.id === d.agent), from = p.projects.find((x) => x.id === d.project)
+        if (o && o.id !== a.id) this.host.pulse(o.id, a.id)
         // Work in another project cannot be merged here, but its summary helps. Local-only news stays local.
         if (d.project !== r.id) { if (from && d.result && (!from.localOnly || a.engine === 'local')) news.push(`${o?.name || 'A teammate'} finished "${d.title}" in ${from.name}: ${clip(d.result, 1500)}`); continue }
         if (o && o.id !== a.id && o.work.some((x) => x.project === r.id && x.changed)) { await git.bring(copy, this.copy(o, r.id), r.path); names.push(o.name); includes = [...new Set([...includes, o.name])] }
+        // Already in the folder, so it came with the copy.
+        else if (o && o.id !== a.id && o.work.some((x) => x.project === r.id && x.applied)) names.push(o.name)
       }
       if (!base) base = (await git.describe(r.path)).head
       w.base = base; w.task = t.title
       const mail = this.mail.get(a.id) || []; this.mail.delete(a.id)
-      let prompt = follow ?? taskPrompt(t, names, [...news, ...mail]), rounds = 0, reviewed = 0
+      let prompt = follow ?? taskPrompt(t, names, [...news, ...mail]), rounds = 0, reviewed = 0, clashed = false, placed = false
       for (;;) {
         const got = await this.turn(a, l, prompt)
         if (!got.ok) return
@@ -326,21 +338,36 @@ export class Team {
             throw new Error(`The check still fails: ${c.first || r.check}`)
           }
         }
-        const local = r.localOnly, by = p.agents.find((x) => x.id !== a.id && x.engine !== a.engine && x.engine !== 'custom' && (!local || x.engine === 'local')), judge = by?.engine || p.brain?.engine
+        const local = r.localOnly, by = p.agents.find((x) => x.id !== a.id && x.engine !== a.engine && x.engine !== 'custom' && !this.off(x.engine) && (!local || x.engine === 'local')), judge = by?.engine || (p.brain && !this.off(p.brain.engine) ? p.brain.engine : undefined)
         if (w.change && t.review && judge && local && judge !== 'local') this.log(a, { kind: 'note', text: `Not reviewed: ${r.name} is local only.` })
         else if (w.change && t.review && p.brain && judge && reviewed < 2) {
-          a.state = 'waiting'; a.status = 'Being reviewed'; a.mood = 'thinking'; this.changed()
+          a.state = 'waiting'; a.status = 'Being reviewed'; a.mood = 'thinking'; this.host.pulse(a.id, by?.id || 'orbit'); this.changed()
           const { data } = await this.think(judge, by?.model ?? p.brain.model, reviewPrompt(t, w.change.files.map((f) => `--- ${f.name}\n${f.lines.map((x) => x.s + x.t).join('\n')}`).join('\n')), REVIEW_SCHEMA, copy)
           if (l.ended) return
           const name = by?.name || 'Orbit'; this.message(by?.id || 'orbit', a.id, data?.ok ? 'Looks good to me.' : clip(String(data?.notes || 'Please check it again.'), 1500))
           if (data && !data.ok && reviewed++ < 1) { prompt = `${name} reviewed your change and found this. Fix what is right, and say so if something is wrong.\n\n${data.notes}`; continue }
         }
+        if (w.change && this.host.settings().direct) {
+          w.conflict = undefined; a.state = 'working'; a.mood = 'working'; a.status = `Putting it in your folder ${r.name}`; this.changed()
+          const got = await lane(r.path, async () => {
+            if (l.ended) return null
+            const x = await this.put(a, w, r, !clashed).catch((e: any) => { this.log(a, { kind: 'note', text: e.message }); return 'kept' as const })
+            if (x !== 'conflict' || clashed) return x
+            // Someone changed the same places meanwhile. Whoever made the change knows best how both fit, so it tries once.
+            const b = await git.beginRebase(r.path, copy); if (w.change) w.change.base = b.base; base = w.base = b.base; w.conflict = true; return b.files
+          })
+          if (!got || l.ended) return
+          if (Array.isArray(got)) { clashed = true; rounds = 0; this.log(a, { kind: 'note', text: `${r.name} changed in the same places meanwhile, so ${a.name} is fitting both together.` }); prompt = `The project changed while you worked. Both versions are marked in these files: ${got.join(', ')}. Resolve every conflict marker so that both changes keep working.`; continue }
+          placed = got === 'merged'
+        }
         break
       }
-      t.state = 'done'; a.tripped = undefined; w.conflict = undefined; a.state = 'idle'; a.status = w.changed ? `Ready to review: ${w.changed} file${w.changed > 1 ? 's' : ''}` : 'Finished'; a.context ||= 0
-      this.happy(a); this.history('done', { agent: a.name, task: t.title }); this.close(a, l)
-      this.host.notify(`${a.name} finished`, w.changed ? `${t.title}. Ready to review.` : t.title, w.changed ? 'changes' : 'agent', a.id)
-      if (!p.tasks.some((x) => x.state === 'todo' || x.state === 'doing')) p.core.says = p.agents.some((x) => x.changed) ? 'Everything is done. The changes are ready for you.' : 'Everything is done.'
+      const clash = p.asks.some((q) => q.agent === a.id && q.project === r.id && q.kind === 'conflict')
+      t.state = 'done'; a.tripped = undefined; w.conflict = clash || undefined; a.state = 'idle'; a.status = placed ? 'In your folder' : clash ? 'Its change clashes with your project' : w.changed ? `Ready to review: ${w.changed} file${w.changed > 1 ? 's' : ''}` : 'Finished'; a.context ||= 0
+      if (clash) a.mood = 'worried'; else this.happy(a)
+      this.history('done', { agent: a.name, task: t.title }); this.close(a, l); if (t.goal) this.host.pulse(a.id, 'orbit')
+      this.host.notify(`${a.name} finished`, placed ? `${t.title}. It is in your folder, not committed.` : clash ? `${t.title}. It clashes with newer work.` : w.changed ? `${t.title}. Ready to review.` : t.title, w.changed ? 'changes' : 'agent', a.id)
+      if (!p.tasks.some((x) => x.state === 'todo' || x.state === 'doing')) p.core.says = p.agents.some((x) => x.changed) ? 'Everything is done. The changes are ready for you.' : placed ? 'Everything is done. The changes are in your folder.' : 'Everything is done.'
     } catch (e: any) { if (!l.ended) this.fail(a, l, e.message) }
     this.changed(); this.next()
   }
@@ -357,7 +384,7 @@ export class Team {
       l.close = () => channel?.close()
       const s = this.host.settings(), kits = s.skills.some((k) => k.origin && a.skills.includes(k.id)), left = [this.moneyLeft(), a.capUsd ? Math.max(0.01, a.capUsd - this.day(a).usd) : undefined].filter((x): x is number => x !== undefined)
       this.day(a).runs++
-      ENGINES[a.engine]({ cwd: this.copy(a), prompt, system: agentSystem(this.p, this.repo(a.project), a, s), model: a.model || (a.engine === 'local' ? s.localModel : ''), auto: a.auto, session: a.session, command: a.command, maxUsd: left.length ? Math.max(0.01, Math.min(...left)) : undefined,
+      ENGINES[a.engine]({ cwd: this.copy(a), prompt, system: agentSystem(this.p, this.repo(a.project), a, s), model: a.model || (a.engine === 'local' ? s.localModel : ''), auto: this.bypasses(a) ? 'bypass' : a.auto, session: a.session, command: a.command, maxUsd: left.length ? Math.max(0.01, Math.min(...left)) : undefined,
         bridge: { config: channel?.config || null, servers: s.mcp.filter((m) => a.tools.includes(m.id)) }, local: this.host.local(), skills: kits,
         approve: (r) => this.approve(a, l, r), callTool: (n, v) => this.callTool(a, l, n, v), on: (e) => this.event(a, l, e)
       }).then((r) => { l.run = r; if (l.reason) r.interrupt() }, (e) => this.fail(a, l, e.message))
@@ -430,17 +457,35 @@ export class Team {
     if (r.kind === 'command' && forbidden(r.code || '')) { this.log(a, { kind: 'note', text: `Refused: ${clip(r.code || '', 120)}. Agents never push or publish.` }); return no('Agents never push, publish or open pull requests. The person does that.') }
     const secret = r.paths?.some(isSecret), careful = out.length > 0 || secret || (r.kind === 'command' && risky(r.code || '', cwd)) || /^(net|permissions|root|delete):/.test(r.key)
     if (this.allowed.get(a.id)?.has(r.key) && !secret && !out.length) return { allow: true }
-    if (!careful && (a.auto === 'alone' || (a.auto === 'edit' && r.kind === 'edit'))) return { allow: true }
-    const answer = await this.ask(a, { kind: r.kind, title: r.title, code: r.code, why: r.why || (secret ? 'This file can hold secrets.' : out.length ? 'This is outside its copy of the project.' : careful && a.auto === 'alone' ? 'This can delete things, reach the network or leave its copy, so it asks even when working alone.' : ''), options: ['Allow once', 'Allow for this session', 'Deny'] })
+    if (this.free(a, r)) return { allow: true }
+    if (!careful && (a.auto === 'alone' || (r.kind === 'edit' && (a.auto === 'edit' || !!this.host.settings().direct)))) return { allow: true }
+    const stop = this.bypasses(a) ? grave(r, cwd) || 'This project is local only, and this could send something out.' : '', want = this.missing(a, r), always = want.length ? `Always allow: ${want.map((x) => PERMITS.find((y) => y.id === x)!.name.toLowerCase()).join(', ')}` : ''
+    const answer = await this.ask(a, { kind: r.kind, title: r.title, code: r.kind === 'command' ? unwrap(r.code || '') : r.code, why: stop || r.why || (secret ? 'This file can hold secrets.' : out.length ? 'This is outside its copy of the project.' : careful && a.auto === 'alone' ? 'This can delete things, reach the network or leave its copy, so it asks even when working alone.' : ''), options: ['Allow once', ...(always ? [always] : []), 'Allow for this session', 'Deny'] }, r)
+    if (always && answer === always) { this.host.permit?.(want); this.recheck(); return { allow: true } }
     if (answer === 'Allow for this session') { if (!this.allowed.has(a.id)) this.allowed.set(a.id, new Set()); this.allowed.get(a.id)!.add(r.key) }
     if (answer.startsWith('Allow')) return { allow: true }
     return no(answer && answer !== 'Deny' ? `The person said: ${answer}` : 'The person said no.')
   }
-  private async ask(a: Agent, q: Omit<Ask, 'id' | 'agent' | 'project' | 'at'>): Promise<string> {
+  private bypasses(a: Agent) { return a.auto === 'bypass' || !!this.host.settings().bypass }
+  /** Whether a step needs no question, because of bypass mode or the regular permissions. */
+  private free(a: Agent, r: ApprovalRequest) {
+    if (this.repo(a.project).localOnly && exposes(r)) return false
+    if (this.bypasses(a)) return !grave(r, this.copy(a))
+    const n = needs(r, this.copy(a)), have = this.host.settings().allow || []; return !!n && n.every((x) => have.includes(x))
+  }
+  /** The regular permissions that would have made this question unnecessary. */
+  private missing(a: Agent, r: ApprovalRequest): PermitId[] {
+    if (!this.host.permit || this.bypasses(a) || (this.repo(a.project).localOnly && exposes(r))) return []
+    const have = this.host.settings().allow || []; return (needs(r, this.copy(a)) || []).filter((x) => !have.includes(x))
+  }
+  /** After the person allows more, questions that are already open answer themselves. */
+  recheck() { for (const [qid, { a, r }] of [...this.open]) if (this.free(a, r)) this.answer(qid, 'Allow once') }
+  private async ask(a: Agent, q: Omit<Ask, 'id' | 'agent' | 'project' | 'at'>, r?: ApprovalRequest): Promise<string> {
     const x: Ask = { ...q, code: q.code && clip(q.code, 8000), id: id(), agent: a.id, project: a.project, at: Date.now() }, was = { state: a.state, status: a.status }
     this.p.asks.push(x); a.state = 'waiting'; a.mood = 'asking'; a.status = q.kind === 'question' ? 'Has a question for you' : 'Waits for your approval'; this.changed()
     this.host.notify(q.kind === 'question' ? `${a.name} has a question` : `${a.name} asks for permission`, clip(q.kind === 'question' ? q.title : q.code || q.title, 140), 'inbox', a.id)
-    const answer = await new Promise<string>((ok) => this.answers.set(x.id, ok))
+    if (r) this.open.set(x.id, { a, r })
+    const answer = await new Promise<string>((ok) => this.answers.set(x.id, ok)); this.open.delete(x.id)
     const l = this.live.get(a.id)
     if (l) { l.at = Date.now(); if (!this.p.asks.some((y) => y.agent === a.id && y.kind !== 'conflict')) { a.state = was.state === 'waiting' ? 'working' : was.state; a.mood = 'working'; a.status = was.status } }
     this.changed(); return answer
@@ -495,20 +540,25 @@ export class Team {
   async merge(aid: string, pid?: string) {
     const a = this.agent(aid), w = this.work(a, pid), r = this.repo(w.project), c = w.change; if (!c) throw new Error('There is nothing to merge.')
     if (this.live.get(aid)?.task?.project === r.id) throw new Error(`${a.name} is still working on it.`)
+    return lane(r.path, () => this.put(a, w, r))
+  }
+  /** Puts a change into the person's folder, in full or not at all. Nothing is committed. */
+  private async put(a: Agent, w: Work, r: Repo, quiet = false): Promise<'merged' | 'conflict'> {
+    const c = w.change; if (!c) throw new Error('There is nothing to merge.')
     const copy = this.copy(a, r.id); let head = c.head, from = c.base
     if (!await git.applyInto(r.path, copy, c.base, head)) {
       // The folder moved on. Bring its present state into the copy; if that fits, try once more.
       const { base, files } = await git.beginRebase(r.path, copy)
-      if (files.length) { await git.abortMerge(copy); w.conflict = true; this.conflict(a, w, 'This change clashes with newer work in your project.'); return 'conflict' }
+      if (files.length) { await git.abortMerge(copy); w.conflict = true; if (!quiet) this.conflict(a, w, 'This change clashes with newer work in your project.'); return 'conflict' }
       head = (await git.describe(copy)).head; w.base = from = base; this.keep(a, w, await git.changeBetween(copy, base, head), c.includes)
       if (w.change && !await git.applyInto(r.path, copy, base, head)) throw new Error('Git could not put this change into your folder. Your folder was left as it was.')
     }
-    this.tell(a.id, 'note', `Its change is now in your folder ${r.name}, not committed.`)
+    { const flags = w.flags || []; this.tell(a.id, 'note', `Its change is now in your folder ${r.name}, not committed.${flags.length ? ` Worth a look: ${flags.join('. ')}.` : ''}`) }
     const kept = { at: Date.now(), task: w.task, files: w.changed, base: from, head, includes: c.includes }; try { fs.writeFileSync(this.patchFile(a, r.id), await git.patchOf(copy, from, head), { mode: 0o600 }) } catch { /* then it cannot be taken back */ }
     this.history('merged', { agent: a.name, project: r.name, files: c.files.length })
     // Work that travelled inside this one is merged too.
     for (const x of this.p.agents) {
-      const y = x.work.find((v) => v.project === r.id); if (!y?.change || this.live.get(x.id)?.task?.project === r.id || !(x.id === a.id || await git.within(copy, y.change.head, head))) continue
+      const y = x.work.find((v) => v.project === r.id); if (!y?.change || (x.id !== a.id && this.live.get(x.id)?.task?.project === r.id) || !(x.id === a.id || await git.within(copy, y.change.head, head))) continue
       this.keep(x, y, undefined, []); y.base = y.conflict = undefined; if (this.live.has(x.id)) continue
       x.status = 'In your folder'; if (x.project === r.id) { x.tripped = undefined; if (x.state === 'error' || x.state === 'stopped') x.state = 'idle' } this.happy(x)
     }
@@ -553,7 +603,7 @@ export class Team {
     const a = this.agent(aid), w = this.work(a, pid), r = this.repo(w.project), f = this.patchFile(a, r.id), k = w.applied
     if (!k || !fs.existsSync(f)) throw new Error('There is nothing to take back.')
     if (this.live.get(aid)?.task?.project === r.id) throw new Error(`${a.name} is working on it.`)
-    if (!await git.applyPatch(r.path, fs.readFileSync(f, 'utf8'), true)) throw new Error('Your folder has changed in the same places since, so Orbit cannot take this back by itself. Discard those edits in your Git app instead.')
+    if (!await lane(r.path, () => git.applyPatch(r.path, fs.readFileSync(f, 'utf8'), true))) throw new Error('Your folder has changed in the same places since, so Orbit cannot take this back by itself. Discard those edits in your Git app instead.')
     this.settle(a, w); w.base = k.base; w.task = k.task; this.keep(a, w, await git.changeBetween(this.copy(a, r.id), k.base, k.head), k.includes)
     if (!busy(a)) a.status = 'Taken back. Ready to review again'; this.tell(a.id, 'note', `Its change was taken back out of your folder ${r.name}.`); this.history('undone', { agent: a.name, project: r.name }); this.changed()
   }
@@ -601,6 +651,8 @@ export class Team {
     this.p.tasks.push({ id: id(), title: s.name, detail: s.prompt, agent: a.id, project: this.pick(a, s.project), state: 'todo', deps: [], wait: '', goal: `schedule:${s.id}`, at: Date.now() }); s.lastResult = 'Started'; this.next()
   }
 
+  /** Lets go of a sector that is being removed, so nothing writes its files again. */
+  letGo() { clearInterval(this.clock); this.ready = false; if (this.timer) clearTimeout(this.timer); this.timer = null }
   async shutdown() { clearInterval(this.clock); this.brainRun?.stop(); for (const [aid, l] of [...this.live]) { l.reason = 'closing'; l.run?.stop(); const a = this.p.agents.find((x) => x.id === aid); if (a) this.finish(a, l, { ok: false, text: '' }) } this.save(true) }
 }
 

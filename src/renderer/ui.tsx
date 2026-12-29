@@ -29,16 +29,29 @@ export function Modal({ title, close, children }: { title: string; close(): void
   return <div class="veil" onPointerDown={(e) => { if (e.target === e.currentTarget) close() }}><div ref={box} class="modal" role="dialog" aria-modal="true" aria-label={title}><h2 style={{ fontSize: 22 }}>{title}</h2>{children}</div></div>
 }
 
-export const AUTOS: [Autonomy, string][] = [['ask', 'Ask first'], ['edit', 'Edit freely'], ['alone', 'Work alone']]
-export function autoNote(auto: Autonomy, engine: EngineId) {
+export const AUTOS: [Autonomy, string][] = [['ask', 'Ask first'], ['edit', 'Edit freely'], ['alone', 'Work alone'], ['bypass', 'Bypass']]
+export const BYPASS = 'Agents then run commands, install packages, go online and delete files without asking you. Orbit cannot check every step beforehand, and a wrong command can do harm outside the project too. You take the responsibility.\n\nPushing and publishing stay refused. Orbit still asks before a step that runs as administrator, reaches your keys, runs a program straight from the internet, or visibly deletes or writes outside the project.'
+export function autoNote(auto: Autonomy, engine: EngineId, direct = false) {
   if (engine === 'custom') return 'Orbit cannot see or approve the single steps of a custom command. It still works in its own copy.'
-  if (auto === 'ask') return 'It asks before it changes a file or runs anything that is not read-only.'
-  if (auto === 'edit') return engine === 'codex' ? 'It changes its own copy freely. Commands run in the Codex sandbox and ask before leaving it.' : 'It changes its own copy freely and asks before it runs commands.'
+  if (auto === 'bypass') return 'It works without interruptions, under your responsibility. Only pushing is refused, and only a few steps that could harm this computer still ask.'
+  if (auto === 'ask' && direct) return 'It changes files freely and asks before any step your regular permissions do not cover.'
+  if (auto === 'ask') return 'It asks before it changes a file and before any step your regular permissions do not cover.'
+  if (auto === 'edit') return engine === 'codex' ? 'It changes its own copy freely. Commands run in the Codex sandbox and ask before leaving it.' : 'It changes its own copy freely and asks before commands your regular permissions do not cover.'
   return 'It works without asking, except for steps that look risky: deleting, going online or leaving its copy.'
 }
-export const modelList = (s: Snapshot, e: EngineId): [string, string][] => { const m = s.engines.find((x) => x.id === e)?.models || []; const nice = (x: string) => (e === 'claude' ? x[0].toUpperCase() + x.slice(1) : x); return [...(e === 'local' ? [] : [['', 'Default'] as [string, string]]), ...m.slice(0, 10).map((x): [string, string] => [x, nice(x)])] }
+/** Every model the engine offers. One that was chosen earlier and is not offered now stays visible. */
+export function modelList(s: Snapshot, e: EngineId, now = ''): [string, string][] {
+  const m = s.engines.find((x) => x.id === e)?.models || [], main = m.find((x) => x.main), list = m.map((x): [string, string] => [x.id, x.name])
+  if (now && !list.some(([x]) => x === now)) list.push([now, now])
+  return e === 'local' ? list : [['', main ? `Default (${main.name})` : 'Default'], ...list]
+}
+/** Agents from before could be set to "opus", which means the newest one. */
+export const modelOf = (s: Snapshot, e: EngineId, model: string) => { if (!model) return e === 'local' ? s.settings.localModel : ''; const m = s.engines.find((x) => x.id === e)?.models || []; return (e === 'claude' && /^[a-z]+$/.test(model) && m.find((x) => x.name.toLowerCase().split(' ')[0] === model)?.id) || model }
+export const Models = ({ s, engine, value, pick }: { s: Snapshot; engine: EngineId; value: string; pick(v: string): void }) => { const now = modelOf(s, engine, value); return <Seg label="Model" list={modelList(s, engine, now)} value={now} pick={pick} /> }
+/** What keeps an engine from working, or how it is signed in. */
+export const stateOf = (s: Snapshot, e: EngineId) => (s.settings.off.includes(e) ? 'Disconnected' : s.engines.find((x) => x.id === e)?.detail || 'Not ready')
 export const usable = (s: Snapshot, plan = false, localOnly = false) => (Object.keys(ENGINE_NAMES) as EngineId[]).filter((e) => (!plan || e !== 'custom') && (!localOnly || e === 'local')).map((e): [EngineId, string] => [e, ENGINE_NAMES[e]])
-export const ready = (s: Snapshot, e: EngineId) => { const x = s.engines.find((y) => y.id === e); return e === 'custom' || !!(x?.installed && x.signedIn && (e !== 'local' || x.models.length)) }
+export const ready = (s: Snapshot, e: EngineId) => { const x = s.engines.find((y) => y.id === e); return !s.settings.off.includes(e) && (e === 'custom' || !!(x?.installed && x.signedIn && (e !== 'local' || x.models.length))) }
 export const num = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 export const money = (a: Agent, usd: number) => (a.engine === 'local' ? 'Free' : a.engine === 'claude' ? `$${usd.toFixed(2)}` : 'Not reported')
 export const clock = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })

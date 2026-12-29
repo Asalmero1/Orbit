@@ -32,8 +32,10 @@ Search words go to skills.sh and skills are downloaded from GitHub. Nothing abou
 ## New in 0.4
 
 - **No plan to confirm.** Send Orbit a request and the work starts. Turn on "See each plan before it starts" in Settings if you want to read plans first.
-- **Take it back.** A change you applied to your folder can be taken out again with one click, until that agent starts its next task there.
-- **Warnings before you apply.** Orbit tells you when a change deletes files, touches the Xcode project file, dependencies, build or CI settings, migrations or secrets, is very large, or overlaps with another agent's waiting change.
+- **Straight in your folder.** When an agent finishes, and the project's check and any review are done, its change goes into your project folder as uncommitted edits, so you see it at once in GitHub Desktop or any Git app. If you or another agent changed the same places meanwhile, nothing is overwritten: the agent fits both versions together, and asks you if it cannot. With this on, agents edit files in their own copy without asking. Settings, General turns it off for a sector; then each change waits until you apply it.
+- **See who works with whom.** Agents on the same goal are joined by a ribbon, and so are two that just talked. Whatever is sent, a task from Orbit or a message between agents, travels along the ribbon as a light.
+- **Take it back.** A change in your folder can be taken out again with one click, until that agent starts its next task there.
+- **Warnings about risky changes.** Orbit tells you when a change deletes files, touches the Xcode project file, dependencies, build or CI settings, migrations or secrets, is very large, or overlaps with another agent's waiting change.
 - **Saved commands.** Keep the requests you send often and send them with a click.
 - **Stays awake.** The computer does not sleep in the middle of a task.
 
@@ -41,12 +43,16 @@ Search words go to skills.sh and skills are downloaded from GitHub. Nothing abou
 
 - **Orchestrator.** Tell Orbit a goal. It proposes a plan, you edit it, and it starts the work in the right order.
 - **Projects belong to agents.** Each agent has a folder with one Git project, or several side by side. Orbit has none of its own: it knows every agent's projects, sends each task to someone who has the right one, and passes news from one project to the next.
-- **Agents in sectors.** Generate agents with a role, an engine, a model and permissions. Each sector holds six. Zoom out to travel between them.
+- **Sectors are separate workspaces.** Each one has its own Orbit, up to six agents, projects, log, board, memory, schedules, skills, tool servers and limits. A new sector starts empty, with Orbit asleep. Going to another sector changes all of that at once, while the agents you left keep working. Sectors do not share anything yet, except that a project you keep local only stays so in all of them. Engines, notifications and the look of the window are the same everywhere.
+- **Agents.** Generate them with a role, an engine, a model and permissions.
+- **Switch engines at any time.** Settings, Engines shows how each one is signed in. Connect or disconnect it, switch its account, and choose the engine and model of Orbit and of every agent in one place. The models are the ones each tool offers your account, older versions included.
 - **Your engines.** Claude Code and Codex through the command line tools you already have, any local model with an OpenAI-compatible address (Ollama, LM Studio, vLLM), or your own command.
-- **Your folder stays yours.** Each agent works in its own copy of each project, without remotes, starting from your folder as it is now, uncommitted work included. Nothing reaches your folder until you review a change and apply it. Orbit never commits, pushes or adds branches in your project: the change arrives as ordinary uncommitted edits, and the commit is yours to make.
+- **Your folder stays yours.** Each agent works in its own copy of each project, without remotes, starting from your folder as it is now, uncommitted work included. Only finished changes reach your folder, or only those you apply if you turn that off. Orbit never commits, pushes or adds branches in your project: the change arrives as ordinary uncommitted edits, and the commit is yours to make.
 - **A live log.** Beside Orbit, the log shows what everyone is doing. Choose an agent to see its steps, its raw output, its changes and its notes, and to give it work.
 - **Colours.** Ten colours for your agents, or let Orbit choose.
-- **Approvals.** *Ask first*, *Edit freely* or *Work alone*. Steps that look risky still ask, and pushes are refused.
+- **Approvals.** *Ask first*, *Edit freely*, *Work alone* or *Bypass*, for each agent. While finished changes go straight into the folder, *Ask first* asks about commands and other steps, not about edits. Pushes are always refused.
+- **Regular permissions.** Settings, Permissions lists what the agents of a sector may do without asking: look around, build and test, arrange files, use Git in their copy, install packages, go online, run scripts, use the simulator, use tool servers. The first four are on. A question that one of them covers also offers *Always allow*.
+- **Bypass mode.** For one agent or a whole sector, under your responsibility: agents work without interruptions. Only a few steps still ask: running as administrator, changing the computer itself, reaching your keys, running a program straight from the internet, and visibly deleting or writing outside the project. Orbit reads each command before it runs, which is a safety net and not a sandbox: a script can do more than its name says.
 - **Checks and reviews.** Your check command runs after each change. If it fails, the agent gets the output and tries again.
 - **Limits.** Agents that loop, go silent or reach a daily limit are stopped, and the app tells you why.
 - **Board, memory, messages, schedules, skills and MCP servers.**
@@ -103,7 +109,7 @@ npm test                                      # the team, with stand-in engines 
 npx electron --no-sandbox test/ui.cjs life shots   # drives the real window, unseen
 ```
 
-`src/main` is the team, the engines and Git. `src/renderer` is the interface. `src/bridge.ts` lets Claude Code and Codex ask for approval and talk to the team.
+`src/main` is the team, the engines and Git. `src/main/sectors.ts` holds one team for each sector and is the only place that knows more than one, so links between sectors would go there. `src/renderer` is the interface. `src/bridge.ts` lets Claude Code and Codex ask for approval and talk to the team.
 
 ## Licence
 
