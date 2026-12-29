@@ -12,11 +12,11 @@ const core = createRequire(import.meta.url)('../dist/core.cjs')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-test-')), g = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 const until = async (f, ms = 5000) => { const t = Date.now(); for (;;) { const v = f(); if (v) return v; if (Date.now() - t > ms) throw new Error('timed out: ' + f); await new Promise((r) => setTimeout(r, 15)) } }
 let count = 0; const teams = []
-async function setup(limits = {}, local = { url: '', key: '' }) {
+async function setup(limits = {}, local = { url: '', key: '' }, data) {
   const repo = path.join(tmp, `repo${++count}`); fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'user.name', 'T'); g(repo, 'config', 'user.email', 't@example.com')
   fs.writeFileSync(path.join(repo, 'shared.txt'), 'one\n'); g(repo, 'add', '-A'); g(repo, 'commit', '-qm', 'first')
   const notes = [], pulses = [], settings = { limits: { loops: true, spend: true, silent: true, dayUsd: 0, ...limits }, mcp: [], skills: [], localModel: 'm', reviewPlans: true }
-  const team = new core.Team(path.join(tmp, `data${count}`), { settings: () => settings, local: () => local, changed() {}, pulse: (a, b) => pulses.push([a, b]), notify: (...x) => notes.push(x) })
+  const team = new core.Team(data || path.join(tmp, `data${count}`), { settings: () => settings, local: () => local, changed() {}, pulse: (a, b) => pulses.push([a, b]), notify: (...x) => notes.push(x) })
   await team.load(); teams.push(team); const gen = team.generate.bind(team); team.generate = (v) => gen({ folder: repo, ...v })
   return { repo, team, notes, pulses, settings, p: () => team.space, w: (a) => a.work.find((x) => x.changed) || {}, idle: (a) => until(() => ['idle', 'error', 'stopped'].includes(a.state) && !team.running) }
 }
@@ -33,6 +33,13 @@ test('Claude: approval, own copy, merge only on request', async () => {
   assert.equal(g(team.copy(a), 'remote'), '')
   assert.equal(await team.merge(a.id), 'merged'); assert.equal(fs.readFileSync(path.join(repo, 'new.txt'), 'utf8'), 'hello\n'); assert.equal(a.changed, 0); await team.undo(a.id); assert.equal(fs.existsSync(path.join(repo, 'new.txt')), false); assert.equal(a.changed, 1); assert.equal(g(repo, 'status', '--porcelain'), ''); await assert.rejects(() => team.undo(a.id), /nothing to take back/); assert.equal(await team.merge(a.id), 'merged'); assert.ok(a.work[0].applied); assert.equal(g(repo, 'log', '--format=%s').trim(), 'first'); assert.equal(g(repo, 'status', '--porcelain').trim(), '?? new.txt'); assert.equal(g(repo, 'for-each-ref').trim().split('\n').length, 1)
   fs.writeFileSync(path.join(repo, 'mine.txt'), 'draft\n'); team.say(a.id, 'WRITE next.txt'); team.answer((await until(() => p().asks[0])).id, 'Allow once'); await idle(a); const copy = team.copy(a); assert.equal(a.work[0].applied, undefined); assert.equal(fs.readFileSync(path.join(copy, 'new.txt'), 'utf8'), 'hello\n'); assert.equal(fs.readFileSync(path.join(copy, 'mine.txt'), 'utf8'), 'draft\n'); assert.deepEqual(a.work[0].change.files.map((f) => f.name), ['next.txt']); assert.ok(p().feed.some((n) => /not committed/.test(n.text)))
+})
+test('a data folder reached through a link: an edit in the own copy is not taken for one outside', async () => {
+  const real = path.join(tmp, 'linked-real'), link = path.join(tmp, 'linked'); fs.mkdirSync(real); fs.symlinkSync(real, link)
+  const { team, p, idle } = await setup({}, undefined, link); const a = await team.generate({ role: 'X', engine: 'claude' })
+  assert.equal(team.copy(a).startsWith(fs.realpathSync(real) + path.sep), true)
+  team.say(a.id, 'WRITE in.txt'); const q = await until(() => p().asks[0]); assert.equal(q.kind, 'edit'); assert.match(q.title, /\bin\.txt/); assert.doesNotMatch(q.title, /\.\./)
+  team.answer(q.id, 'Allow once'); await idle(a); assert.equal(a.changed, 1)
 })
 test('a refusal is respected', async () => { const { team, p, idle } = await setup(); const a = await team.generate({ role: 'X', engine: 'claude' }); team.say(a.id, 'WRITE no.txt'); team.answer((await until(() => p().asks[0])).id, 'Deny'); await idle(a); assert.equal(a.changed, 0) })
 test('allow for this session covers later edits, not commands', async () => {
@@ -112,7 +119,7 @@ test('a board of version 0.1 moves in with its agents and changes', async () => 
   const data = path.join(tmp, 'old'), repo = path.join(tmp, 'oldrepo'); plain(repo, 'a.txt'); const { createHash } = await import('node:crypto'), pid = createHash('sha256').update(repo).digest('hex').slice(0, 16), copy = path.join(data, 'projects', pid, 'agents', 'x1', 'copy')
   fs.mkdirSync(path.dirname(copy), { recursive: true }); g(repo, 'clone', '-q', repo, copy); const base = g(copy, 'rev-parse', 'HEAD').trim(); fs.writeFileSync(path.join(copy, 'b.txt'), 'b\n'); g(copy, 'add', '-A'); g(copy, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-qm', 'b'); const head = g(copy, 'rev-parse', 'HEAD').trim()
   fs.writeFileSync(path.join(data, 'projects', pid, 'board.json'), JSON.stringify({ brain: { engine: 'claude', model: '' }, check: 'true', agents: [{ id: 'x1', name: 'Old', role: 'R', engine: 'claude', auto: 'ask', tint: '#1f6dff', tools: [], skills: [], state: 'idle', status: 'Ready', log: [], raw: '', days: [], task: 'Add b', changed: 1, base, branch: 'orbit/old', change: { files: [{ name: 'b.txt' }], base, head, includes: [] } }], tasks: [], memories: [{ id: 'm', text: 'Fact', from: 'You', at: 1 }] }))
-  const team = new core.Team(data, { settings: () => ({ limits: {} }), local: () => ({}), changed() {}, pulse() {}, notify() {} }); teams.push(team); await team.load([{ path: repo }]); const a = team.space.agents[0]; assert.equal(a.changed, 1); assert.equal(team.space.brain.engine, 'claude'); assert.equal(team.space.memories[0].project, pid); assert.equal(await team.merge(a.id), 'merged'); assert.ok(fs.existsSync(path.join(repo, 'b.txt')))
+  const team = new core.Team(data, { settings: () => ({ limits: {} }), local: () => ({}), changed() {}, pulse() {}, notify() {} }); teams.push(team); await team.load([{ path: repo }]); const a = team.space.agents[0]; assert.equal(a.changed, 1); assert.equal(team.space.brain.engine, 'claude'); assert.equal(team.space.memories[0].project, team.space.projects[0].id); assert.equal(await team.merge(a.id), 'merged'); assert.ok(fs.existsSync(path.join(repo, 'b.txt')))
   const again = new core.Team(data, team.host); teams.push(again); await again.load([{ path: repo }]); assert.equal(again.space.agents.length, 1)
 })
 test('local model: answers without an end, edits that break code, and a fresh start', async () => {

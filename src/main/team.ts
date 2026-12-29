@@ -34,7 +34,11 @@ export class Team {
   private ready = false; private live = new Map<string, Live>(); private answers = new Map<string, (a: string) => void>()
   private allowed = new Map<string, Set<string>>(); private mail = new Map<string, string[]>()
   private timer: NodeJS.Timeout | null = null; private brainRun: Run | null = null; private clock: NodeJS.Timeout
-  constructor(private data: string, private host: Host) { this.clock = setInterval(() => { this.watch(); this.schedules() }, 15_000); this.clock.unref() }
+  private data: string
+  constructor(data: string, private host: Host) {
+    // Engines name files by their real path, so copies must too, or an edit inside one looks outside it.
+    fs.mkdirSync(data, { recursive: true }); this.data = fs.realpathSync(data); this.clock = setInterval(() => { this.watch(); this.schedules() }, 15_000); this.clock.unref()
+  }
 
   // ---- projects ------------------------------------------------------------------------------
 
@@ -60,8 +64,9 @@ export class Team {
     for (const a of p.agents) for (const w of a.work) if (w.conflict) this.conflict(a, w, 'This change clashes with newer work in your project.')
   }
   private async adopt(folder: string) {
-    const pid = repoId(folder), dir = path.join(this.data, 'projects', pid), b = readJson<any>(path.join(dir, 'board.json'), null), p = this.p; if (!b) return
-    await this.look(folder); const r = this.repo(pid); r.localOnly = !!b.localOnly; if (b.check) { r.check = b.check; r.auto = false } p.brain ||= b.brain
+    const dir = path.join(this.data, 'projects', repoId(folder)), b = readJson<any>(path.join(dir, 'board.json'), null), p = this.p; if (!b) return
+    // The old board is filed under the path as saved; the project is known by its real one.
+    const [pid] = await this.look(folder), r = this.repo(pid); r.localOnly = !!b.localOnly; if (b.check) { r.check = b.check; r.auto = false } p.brain ||= b.brain
     for (const { change, base, branch, ...a } of b.agents || []) {
       if (p.agents.some((x) => x.name.toLowerCase() === a.name.toLowerCase())) a.name = `${a.name} ${p.agents.length + 1}`
       const from = path.join(dir, 'agents', a.id), to = path.join(this.data, 'agents', a.id, pid)
