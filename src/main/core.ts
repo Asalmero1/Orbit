@@ -1,0 +1,11 @@
+// What the tests use, without Electron.
+export * from './bridge-host'
+export { probe } from './engines'
+export { applyEdit, around, fit, keyLines, damage, likely, missing, nearest, nearly, repeats, replaceOnce, SERVER } from './engines/local'
+export * as git from './git'
+export { flagsOf, forbidden, risky, isSecret } from './risk'
+export { Team, lastDue } from './team'
+export { shellPath } from './shell'
+export { buildErrors, errorCode, errorText, suggestCheck } from './builds'
+export { parseSkill, readSkill, repoOf, Skills } from './skills'
+export { agentSystem } from './prompts'

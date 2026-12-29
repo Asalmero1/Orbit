@@ -1,0 +1,28 @@
+#!/usr/bin/env node
+// Imitates the documented `codex app-server` protocol.
+const fs = require('node:fs'), rl = require('node:readline'), a = process.argv.slice(2)
+if (a[0] === '--version') { console.log('codex-cli 0.99.0'); process.exit() }
+if (a[0] === 'login') process.exit(0)
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\n'); let n = 100, ready = false, policy = {}; const wait = new Map()
+const ask = (method, params) => new Promise((ok) => { const id = n++; wait.set(id, ok); out({ id, method, params }) })
+let extra = []
+async function turn(text) {
+  out({ method: 'turn/started', params: { turn: { id: 'turn_1' } } })
+  let status = 'completed'
+  for (const m of text.matchAll(/WRITE (\S+)/g)) { const item = { type: 'fileChange', id: 'f' + n++, changes: [{ path: process.cwd() + '/' + m[1], kind: 'add', diff: '+hello' }], status: 'inProgress' }; out({ method: 'item/started', params: { item } }); let ok = true; if (policy.sandbox === 'read-only') ok = (await ask('item/fileChange/requestApproval', { itemId: item.id })).decision === 'accept'; if (ok) fs.writeFileSync(m[1], 'hello\n'); out({ method: 'item/completed', params: { item: { ...item, status: ok ? 'completed' : 'declined' } } }) }
+  for (const m of text.matchAll(/RUN (.+)/g)) { const item = { type: 'commandExecution', id: 'c' + n++, command: m[1] }; out({ method: 'item/started', params: { item } }); const d = await ask('item/commandExecution/requestApproval', { itemId: item.id, command: m[1], reason: 'needs network' }); out({ method: 'item/completed', params: { item: { ...item, status: d.decision === 'accept' ? 'completed' : 'declined', exitCode: 0 } } }) }
+  if (text.includes('SLOW')) await new Promise((r) => { const t = setTimeout(r, 1200); turn.stop = () => { status = 'interrupted'; clearTimeout(t); r() } })
+  const reply = 'Codex done' + (extra.length ? ' and ' + extra.join() : ''); out({ method: 'item/completed', params: { item: { type: 'agentMessage', id: 'm', text: reply } } })
+  out({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { totalTokens: 900 }, last: { totalTokens: 900 }, modelContextWindow: 9000 } } })
+  out({ method: 'turn/completed', params: { turn: { id: 'turn_1', status } } })
+}
+rl.createInterface({ input: process.stdin }).on('line', (l) => {
+  const m = JSON.parse(l); if (!m.method) { wait.get(m.id)?.(m.result); return }
+  if (m.method === 'initialized') { ready = true; return }
+  if (m.method !== 'initialize' && !ready) return out({ id: m.id, error: { code: -32600, message: 'Not initialized' } })
+  if (m.method === 'thread/start' || m.method === 'thread/resume') { policy = m.params; return out({ id: m.id, result: { thread: { id: m.params.threadId || 'thr_1' } } }) }
+  if (m.method === 'model/list') return out({ id: m.id, result: { data: [{ id: 'gpt-test', model: 'gpt-test' }] } })
+  if (m.method === 'turn/steer') extra.push(m.params.input[0].text)
+  if (m.method === 'turn/interrupt') turn.stop?.()
+  out({ id: m.id, result: m.method === 'turn/start' ? { turn: { id: 'turn_1' } } : {} }); if (m.method === 'turn/start') turn(m.params.input[0].text)
+}).on('close', () => process.exit(0))

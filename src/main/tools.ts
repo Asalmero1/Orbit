@@ -1,0 +1,10 @@
+// Orbit's own tools. Claude Code and Codex reach them through MCP, the local engine calls them directly.
+export const ORBIT_TOOLS = [
+  { name: 'message_teammate', description: 'Send a short message to another agent on the team, or to "Orbit", the coordinator. They read it between steps. Do not send thanks or acknowledgements.', inputSchema: { type: 'object', properties: { to: { type: 'string', description: 'Agent name' }, text: { type: 'string' } }, required: ['to', 'text'] } },
+  { name: 'ask_person', description: 'Ask the person a question only they can answer, such as a product decision. Waits for the answer.', inputSchema: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' }, description: 'Two or three short answers to choose from' } }, required: ['question'] } },
+  { name: 'remember', description: 'Save one lasting fact about this project for every agent that works on it, such as a convention or a decision. Not for progress notes.', inputSchema: { type: 'object', properties: { fact: { type: 'string' } }, required: ['fact'] } },
+  { name: 'search_memory', description: 'Search what the team has learned about this project.', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } }
+] as const
+/** Offered only to agents that have imported skills. */
+export const SKILL_TOOL = { name: 'use_skill', description: 'Read one of your skills before you do the work it covers, then follow it. With "file", reads another file of that skill.', inputSchema: { type: 'object', properties: { name: { type: 'string' }, file: { type: 'string', description: 'Only when the skill sends you to another of its files' }, from_line: { type: 'number' } }, required: ['name'] } }
+export const APPROVE_TOOL = { name: 'approve', description: 'Internal: used by the host to ask the person for permission.', inputSchema: { type: 'object', properties: { tool_name: { type: 'string' }, input: { type: 'object' }, tool_use_id: { type: 'string' } }, required: ['tool_name', 'input'] } }

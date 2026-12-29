@@ -1,0 +1,27 @@
+{
+  "name": "orbit-agents",
+  "productName": "Orbit",
+  "version": "0.6.1",
+  "description": "A living desktop home for your coding agents. Local, and no server of ours.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "tsc --noEmit",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node --test --test-reporter=spec test/*.test.mjs",
+    "package": "npm run build && node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@fontsource/jetbrains-mono": "^6.0.1",
+    "@fontsource/rubik": "^6.0.0",
+    "@types/node": "^26.6.12",
+    "electron": "^45.8.2",
+    "esbuild": "^0.28.2",
+    "preact": "^11.3.0",
+    "typescript": "^7.1.2"
+  }
+}

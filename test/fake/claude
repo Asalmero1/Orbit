@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+// Imitates the documented stream-json protocol of Claude Code, including its MCP permission tool.
+const { spawn } = require('node:child_process'), fs = require('node:fs'), rl = require('node:readline')
+const a = process.argv.slice(2), arg = (n) => (a.includes(n) ? a[a.indexOf(n) + 1] : undefined)
+if (a[0] === '--version') { console.log('2.1.358 (Claude Code)'); process.exit() }
+if (a[0] === 'auth') { console.log('{"loggedIn":true}'); process.exit() }
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\n'), sid = arg('--resume') || 'sess-' + process.pid
+if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(a) + '\n')
+let mcp, n = 1; const wait = new Map()
+const cfg = arg('--mcp-config') && JSON.parse(arg('--mcp-config')).mcpServers.orbit
+if (cfg) { mcp = spawn(cfg.command, cfg.args, { env: { ...process.env, ...cfg.env }, stdio: ['pipe', 'pipe', 'inherit'] }); rl.createInterface({ input: mcp.stdout }).on('line', (l) => { const m = JSON.parse(l); wait.get(m.id)?.(m); wait.delete(m.id) }) }
+const rpc = (method, params) => new Promise((ok) => { const id = n++; wait.set(id, ok); mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n') })
+const tool = async (name, args) => (await rpc('tools/call', { name, arguments: args })).result
+const allow = async (tool_name, input) => JSON.parse((await tool('approve', { tool_name, input, tool_use_id: 'x' })).content[0].text)
+const say = (text) => { out({ type: 'stream_event', event: { delta: { type: 'text_delta', text } } }); out({ type: 'assistant', message: { id: 'm' + n++, content: [{ type: 'text', text }], usage: { input_tokens: 100, output_tokens: 20 } } }) }
+const use = async (name, input, act) => { const id = 'tu' + n++; out({ type: 'assistant', message: { id: 'm' + n++, content: [{ type: 'tool_use', id, name, input }], usage: { input_tokens: 100, output_tokens: 20 } } }); let content = 'ok', is_error = false; if (act) { const r = await allow(name, input); if (r.behavior === 'allow') content = String(act() ?? 'ok'); else { content = r.message; is_error = true } } out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error }] } }); return !is_error }
+async function turn(text) {
+  out({ type: 'system', subtype: 'init', session_id: sid, mcp_servers: [] })
+  let structured
+  if (arg('--json-schema')) structured = text.includes('Review this change') ? (fs.existsSync('fixed.txt') ? { notes: '', ok: true } : { notes: 'Create fixed.txt', ok: false }) : text.includes('BOTH') ? { reply: 'One each.', tasks: [{ id: 't1', title: 'Write api', detail: 'WRITE api.txt', project: 'Backend', agent: 'Bo', role: 'API', deps: [], review: false }, { id: 't2', title: 'Write app', detail: 'WRITE app.txt', project: 'Phone', agent: 'Bo', role: 'iOS', deps: ['t1'], review: false }] } : { reply: 'Two steps.', tasks: [{ id: 't1', title: 'Write api', detail: 'WRITE api.txt', agent: '', role: 'API', deps: [], review: false }, { id: 't2', title: 'Write app', detail: 'WRITE app.txt', agent: '', role: 'iOS', deps: ['t1'], review: false }] }
+  if (!cfg) text = 'plan'
+  for (const m of text.matchAll(/WRITE (\S+)/g)) await use('Write', { file_path: process.cwd() + '/' + m[1], content: 'hello\n' }, () => fs.writeFileSync(m[1], 'hello\n'))
+  for (const m of text.matchAll(/RUN (.+)/g)) await use('Bash', { command: m[1] }, () => { fs.appendFileSync('ran.txt', m[1] + '\n') })
+  if (text.includes('OUTSIDE')) await use('Write', { file_path: '/tmp/orbit-should-not-exist', content: 'x' }, () => fs.writeFileSync('/tmp/orbit-should-not-exist', 'x'))
+  if (text.includes('Create fixed.txt')) fs.writeFileSync('fixed.txt', 'ok\n')
+  if (text.includes('Resolve every conflict')) fs.writeFileSync('shared.txt', 'both\n')
+  if (text.includes('check failed')) fs.writeFileSync('good.txt', '1\n')
+  if (text.includes('REMEMBER')) await tool('remember', { fact: 'Dates are UTC' })
+  if (text.includes('ASK')) say('You said ' + (await tool('ask_person', { question: 'Red or blue?', options: ['Red', 'Blue'] })).content[0].text)
+  if (text.includes('TELL')) await tool('message_teammate', { to: 'Orbit', text: 'hi' })
+  if (text.includes('LOOP')) for (let i = 0; i < 30; i++) { await use('Read', { file_path: process.cwd() + '/a' }); await new Promise((r) => setTimeout(r, 15)) }
+  if (text.includes('SLOW')) { say('working'); await new Promise((r) => setTimeout(r, 1500)) }
+  if (text.includes('BROKEN')) return out({ type: 'result', subtype: 'success', is_error: true, result: 'Not signed in', session_id: sid })
+  say('Done: ' + text.split('\n')[0]); out({ type: 'result', subtype: 'success', is_error: false, result: 'Done', structured_output: structured, session_id: sid, total_cost_usd: 0.25, usage: { input_tokens: 500, output_tokens: 100 } })
+}
+let chain = cfg ? rpc('initialize', {}) : Promise.resolve()
+process.on('SIGINT', () => process.exit(130))
+rl.createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); chain = chain.then(() => turn(m.message.content[0].text)) }).on('close', () => chain.then(() => { mcp?.kill(); process.exit(0) }))

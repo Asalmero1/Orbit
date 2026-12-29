@@ -1,11 +1,110 @@
 # Orbit
 
-A nice AI Agent Outsourcing.
+A living desktop home for your coding agents. Orbit, the orchestrator, sleeps until you give it an engine. Then it splits your goal into tasks and generates agents, and you watch them work around it.
 
-## Status
+![Orbit with its team](docs/orbit.jpg)
 
-Early development. The scope and tech stack are not defined yet.
+Orbit runs on your computer. There is no account, no tracking and no server of ours.
 
-## License
+> Version 0.6, early and experimental. Try it first on a project you can afford to experiment with.
 
-See [LICENSE](LICENSE).
+## New in 0.6.1
+
+- **Local models no longer write endless answers.** They now quote the old text before the new one, so an edit has an end. An answer that repeats itself or grows too long is dropped and the step is tried again, smaller.
+- **They find their way sooner.** Orbit names the files that fit a task, and a wrong path returns the real ones instead of an error.
+- **Broken edits are stopped.** An edit that leaves a bracket open or a JSON file invalid is refused before it reaches the file. An edit made twice, or one that swings back, is refused too. After several edits that do not fit, the file goes back to how it was and the agent starts it again.
+- **They keep track.** After each edit the agent sees everything it has changed in that file, so it does not make the same change twice.
+
+## New in 0.6
+
+- **Skills screen.** Import the skills you already have in Claude Code, Codex, Gemini, Cursor, GitHub Copilot or OpenCode, with their plugins and your projects. Orbit copies them and never changes the originals.
+- **Find and install.** Search the public directory skills.sh, open a collection, or paste any public GitHub address. You read a skill before you install it.
+- **Give a skill with a click.** Choose an agent's face beside the skill. Agents see only names and descriptions, and open a skill when a task needs it, so small local models keep their memory free.
+
+Search words go to skills.sh and skills are downloaded from GitHub. Nothing about your projects is sent.
+
+## New in 0.5
+
+- **Swift projects are built after each change.** Orbit finds the Xcode project or package, the scheme and the platform, and builds in the agent's copy. Nothing to set up. You can change or clear the command in Settings, Projects.
+- **The agent gets the compiler's errors**, with the code around them, and has three tries to fix them before you see the change.
+- **No false blame.** If the project does not build even without the change, Orbit says so and does not hold it against the agent.
+
+## New in 0.4
+
+- **No plan to confirm.** Send Orbit a request and the work starts. Turn on "See each plan before it starts" in Settings if you want to read plans first.
+- **Take it back.** A change you applied to your folder can be taken out again with one click, until that agent starts its next task there.
+- **Warnings before you apply.** Orbit tells you when a change deletes files, touches the Xcode project file, dependencies, build or CI settings, migrations or secrets, is very large, or overlaps with another agent's waiting change.
+- **Saved commands.** Keep the requests you send often and send them with a click.
+- **Stays awake.** The computer does not sleep in the middle of a task.
+
+## What it does
+
+- **Orchestrator.** Tell Orbit a goal. It proposes a plan, you edit it, and it starts the work in the right order.
+- **Projects belong to agents.** Each agent has a folder with one Git project, or several side by side. Orbit has none of its own: it knows every agent's projects, sends each task to someone who has the right one, and passes news from one project to the next.
+- **Agents in sectors.** Generate agents with a role, an engine, a model and permissions. Each sector holds six. Zoom out to travel between them.
+- **Your engines.** Claude Code and Codex through the command line tools you already have, any local model with an OpenAI-compatible address (Ollama, LM Studio, vLLM), or your own command.
+- **Your folder stays yours.** Each agent works in its own copy of each project, without remotes, starting from your folder as it is now, uncommitted work included. Nothing reaches your folder until you review a change and apply it. Orbit never commits, pushes or adds branches in your project: the change arrives as ordinary uncommitted edits, and the commit is yours to make.
+- **A live log.** Beside Orbit, the log shows what everyone is doing. Choose an agent to see its steps, its raw output, its changes and its notes, and to give it work.
+- **Colours.** Ten colours for your agents, or let Orbit choose.
+- **Approvals.** *Ask first*, *Edit freely* or *Work alone*. Steps that look risky still ask, and pushes are refused.
+- **Checks and reviews.** Your check command runs after each change. If it fails, the agent gets the output and tries again.
+- **Limits.** Agents that loop, go silent or reach a daily limit are stopped, and the app tells you why.
+- **Board, memory, messages, schedules, skills and MCP servers.**
+- **Local only.** One switch per project, and its code goes only to your local model. If Orbit itself runs on an outside model, it hears only that project's name, the roles of its agents and what you type.
+
+![The plan, a birth, a question and the overview of sectors](docs/screens.jpg)
+
+## Run it
+
+You need Git and Node 22 or later.
+
+```bash
+npm install
+npm start
+```
+
+`npm run package` builds the macOS app for both chips in `out/`. The builds are not notarized by Apple. After copying one to your Mac, sign it for that Mac:
+
+```bash
+codesign --force --deep --sign - /Applications/Orbit.app
+```
+
+If macOS still refuses to open it, allow it in System Settings, Privacy & Security.
+
+## Engines
+
+| Engine | What you need | Approvals |
+| --- | --- | --- |
+| Claude Code | `claude` installed and signed in | Each step |
+| Codex | `codex` installed and signed in | Each step outside its sandbox |
+| Local model | An OpenAI-compatible address and a model that can call tools | Each step |
+| Custom command | A command that reads a task from standard input | None: the app cannot see its steps |
+
+You install and sign in to those tools yourself. Orbit starts them the way you would in a terminal. It never asks for, reads or stores their credentials, and their own terms and prices apply. Orbit is an independent project, not affiliated with or endorsed by the companies that make them.
+
+Small local models make mistakes, so give them small tasks and a check command.
+
+## Safety, honestly
+
+- An agent runs with your user account. Its separate copy protects your folder from normal work, but it is not a sandbox against hostile code.
+- *Work alone* recognises risky commands by their text. It catches common cases, not every case.
+- The check command and MCP servers run without asking. Use only ones you trust.
+- Costs are the estimates each engine reports. Codex reports tokens only, so a daily limit in dollars cannot stop it. Set one in tokens.
+
+## Not here yet
+
+An embedded interactive terminal (the log shows what an engine prints, and a button opens a real terminal in the agent's copy), a file editor, other agent protocols, chat integrations, MCP servers for local models, memory search by meaning, and tests on Windows.
+
+## Development
+
+```bash
+npm run check                                 # types
+npm test                                      # the team, with stand-in engines and real Git
+npx electron --no-sandbox test/ui.cjs life shots   # drives the real window, unseen
+```
+
+`src/main` is the team, the engines and Git. `src/renderer` is the interface. `src/bridge.ts` lets Claude Code and Codex ask for approval and talk to the team.
+
+## Licence
+
+[MIT](LICENSE). See [third-party software](THIRD-PARTY.md).
