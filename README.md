@@ -4,7 +4,7 @@ A living desktop home for your coding agents. Orbit, the orchestrator, sleeps un
 
 ![Orbit with its team](docs/orbit.jpg)
 
-Orbit runs on your computer. There is no account, no tracking and no server of ours.
+Orbit runs on your computer. There is no account, no tracking and no server of ours and please feel free to open your own issues and request fixes, changes or suggestions.
 
 > Version 0.6, early and experimental. Try it first on a project you can afford to experiment with.
 
