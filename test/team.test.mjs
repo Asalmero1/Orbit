@@ -197,12 +197,13 @@ test('local model: tool loop, protected paths', async () => {
   await new Promise((r) => s.listen(0, '127.0.0.1', r)); const { team, idle } = await setup({}, { url: `http://127.0.0.1:${s.address().port}`, key: 'k' }); const a = await team.generate({ role: 'X', engine: 'local', auto: 'alone' }); team.say(a.id, 'go'); await idle(a); s.close()
   const said = seen.at(-1).messages.filter((m) => m.role === 'tool').map((m) => m.content); assert.match(said[1], /outside/); assert.match(said[2], /off limits/); assert.match(said[3], /two/); assert.equal(a.changed, 1); assert.equal(a.days[0].tokens, 250)
 })
-test('a full sector takes no more agents, and a plan uses the people on it', async () => {
-  const { team, p, repo } = await setup(); for (let i = 0; i < 5; i++) await team.generate({ role: 'X', engine: 'claude', auto: 'edit' }); const pid = p().projects[0].id
-  const T = (id, role) => ({ id, title: id, detail: `WRITE ${id}.txt`, project: pid, role, engine: 'claude', deps: [], review: false }); assert.match(core.planPrompt(p(), 'x', []), /room for 1 new agent\./)
-  team.startPlan({ goal: 'g', note: '', tasks: [T('a', 'Docs'), T('b', 'Tests')] }); assert.equal(p().agents.length, 6); assert.ok(p().tasks.every((t) => p().agents.some((a) => a.id === t.agent))); assert.equal(new Set(p().agents.map((a) => a.name)).size, 6)
-  await assert.rejects(team.generate({ role: 'X', engine: 'claude' }), /full/); assert.match(core.planPrompt(p(), 'x', []), /team is full/)
-  const far = path.join(tmp, 'far'); plain(far, 'a.txt'); const [other] = await team.look(far), n = p().tasks.length; assert.throws(() => team.startPlan({ goal: 'g', note: '', tasks: [T('c', 'X'), { ...T('d', 'X'), project: other }] }), /full, and nobody in it has far/); assert.equal(p().tasks.length, n)
+test('a sector takes any number of agents and says so once above twenty', async () => {
+  const { team, p } = await setup(); for (let i = 0; i < 19; i++) await team.generate({ role: 'X', engine: 'claude', auto: 'edit' }); const pid = p().projects[0].id, notes = () => p().feed.filter((n) => /more than 20 agents/.test(n.text)).length
+  const T = (id, role) => ({ id, title: id, detail: `WRITE ${id}.txt`, project: pid, role, engine: 'claude', deps: [], review: false }); assert.doesNotMatch(core.planPrompt(p(), 'x', []), /very large/)
+  await team.generate({ role: 'X', engine: 'claude' }); assert.equal(notes(), 0); assert.match(core.planPrompt(p(), 'x', []), /very large/)
+  team.startPlan({ goal: 'g', note: '', tasks: [T('a', 'Docs'), T('b', 'Tests'), T('c', 'Docs')] }); assert.equal(p().agents.length, 22); assert.equal(notes(), 1); assert.deepEqual(p().tasks.map((t) => p().agents.find((a) => a.id === t.agent).role), ['Docs', 'Tests', 'Docs'])
+  // The list of names runs out at 24; after a removal a number is never given twice.
+  for (let i = 0; i < 6; i++) await team.generate({ role: 'X', engine: 'claude' }); await team.remove(p().agents.find((a) => a.name === 'Agent 25').id); await team.generate({ role: 'X', engine: 'claude' }); assert.equal(p().agents.length, 28); assert.equal(new Set(p().agents.map((a) => a.name)).size, 28); assert.equal(notes(), 1)
 })
 const hub = async (data, old, before) => { const told = [], h = new core.Sectors(data, { settings: () => ({ notify: true }), local: () => ({ url: '', key: '' }), changed() {}, pulse: (a, b) => told.push(['pulse', a, b]), notify: (title, _b, _s, _a, sector) => told.push([sector, title]) }); await h.load(old, before); teams.push(h); return { h, told } }
 test('each sector is its own workspace', async () => {

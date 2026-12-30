@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
-import { PERMITS, isBusy, pending, SECTOR_KEYS, SECTOR_SIZE, type Mood, type SectorConfig, type SectorView, type Settings, type Space, type Trigger } from '../shared'
+import { PERMITS, isBusy, pending, SECTOR_KEYS, type Mood, type SectorConfig, type SectorView, type Settings, type Space, type Trigger } from '../shared'
 import type { Snap } from './home'
 import { Skills } from './skills'
 import { clip, id, readJson, writeJson } from './store'
@@ -186,7 +186,7 @@ export class Sectors {
       if (Array.isArray(c.recipes)) k.recipes = c.recipes.filter((r) => r && typeof r.text === 'string').slice(0, 30).map((r) => ({ id: text(r.id, 20) || id(), name: text(r.name, 60), text: text(r.text, 4000) }))
       if (c.limits && typeof c.limits === 'object') k.limits = { ...base.limits, ...k.limits, loops: c.limits.loops !== false, spend: c.limits.spend !== false, silent: c.limits.silent !== false, dayUsd: Math.max(0, +c.limits.dayUsd || 0), tokens: { ...base.limits.tokens, ...Object.fromEntries(Object.entries(c.limits.tokens || {}).filter(([n]) => n in base.limits.tokens).map(([n, x]) => [n, Math.max(0, +x || 0)])) } }
       s.team.recheck()
-      for (const a of (Array.isArray(v.agents) ? v.agents : []).slice(0, SECTOR_SIZE)) {
+      for (const a of Array.isArray(v.agents) ? v.agents : []) {
         const p = s.team.space, now = p.agents.find((x) => x.id === a.id) || p.agents.find((x) => x.name === a.name), name = text(a.name, 24) || 'An agent'
         const auto = a.auto === 'bypass' ? 'alone' : (['ask', 'edit', 'alone'] as const).find((x) => x === a.auto) || 'ask', own = { role: text(a.role, 30) || 'Developer', about: text(a.about, 4000), tint: text(a.tint, 9), capTokens: Math.max(0, +a.capTokens || 0), capUsd: Math.max(0, +a.capUsd || 0) }
         try {

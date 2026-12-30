@@ -23,7 +23,9 @@ export type TaskState = 'todo' | 'doing' | 'blocked' | 'done'
 export const ENGINE_NAMES: Record<EngineId, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', grok: 'Grok', cursor: 'Cursor', local: 'Local model', custom: 'Custom command' }
 /** Engines whose single steps Orbit cannot see or approve: they decide by their own rules, inside the agent's copy. */
 export const BLIND: EngineId[] = ['gemini', 'grok', 'cursor', 'custom']
-export const SECTOR_SIZE = 6
+/** A sector takes any number of agents. Above this many, Orbit warns that things may slow down or fail. */
+export const MANY_AGENTS = 20
+export const MANY_NOTE = 'The window may get slower, agents may take longer or fail, and your engines reach their limits sooner.'
 /** Colours a person can give an agent. The first five have their own drawn faces. */
 export const PALETTE: [string, string][] = [['#1f6dff', 'Blue'], ['#0a9be8', 'Sky'], ['#14b8c4', 'Teal'], ['#4fb4ff', 'Ice'], ['#5a3ff0', 'Indigo'], ['#9b5cff', 'Violet'], ['#ff5fb8', 'Pink'], ['#ff7a59', 'Coral'], ['#ffb23f', 'Amber'], ['#35d08a', 'Mint']]
 

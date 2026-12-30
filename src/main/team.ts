@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { BLIND, ENGINE_NAMES, isBusy, PALETTE, PERMITS, PERIODS, SECTOR_SIZE, today, tokensUsed, type Agent, type EventId, type Night, type Outside, type Proof, type Report, type ReportTask, type Trigger, type AgentProfile, type Ask, type Autonomy, type Brain, type Change, type EngineId, type LogEntry, type PermitId, type Plan, type PlanTask, type Repo, type Schedule, type Settings, type Space, type Task, type Work, type Memory } from '../shared'
+import { BLIND, ENGINE_NAMES, isBusy, PALETTE, PERMITS, MANY_AGENTS, MANY_NOTE, PERIODS, today, tokensUsed, type Agent, type EventId, type Night, type Outside, type Proof, type Report, type ReportTask, type Trigger, type AgentProfile, type Ask, type Autonomy, type Brain, type Change, type EngineId, type LogEntry, type PermitId, type Plan, type PlanTask, type Repo, type Schedule, type Settings, type Space, type Task, type Work, type Memory } from '../shared'
 import { openChannel } from './bridge-host'
 import { ENGINES } from './engines'
 import type { Approval, ApprovalRequest, EngineEvent, Run } from './engines/types'
@@ -199,20 +199,14 @@ export class Team {
   /** Generates the agents the plan needs and starts it. */
   startPlan(plan: Plan) {
     const p = this.p, ids = new Map<string, string>(), made = new Map<string, string>()
-    const named = (t: PlanTask) => (t.agent && p.agents.some((a) => a.id === t.agent && a.projects.includes(t.project)) ? t.agent : undefined), keyOf = (t: PlanTask) => `${t.role.toLowerCase()}|${t.engine}|${t.project}`, has = (pid: string) => p.agents.filter((a) => a.projects.includes(pid))
-    // A sector holds a few agents. Projects nobody has yet go first; for the rest a teammate steps in.
-    const wanted = [...new Map(plan.tasks.filter((t) => !named(t)).map((t) => [keyOf(t), t.project])).entries()].sort((x, y) => +!!has(x[1]).length - +!!has(y[1]).length), fits = new Map(wanted.slice(0, Math.max(0, SECTOR_SIZE - p.agents.length))), over = new Map<string, string>()
-    for (const [key, pid] of wanted) if (!fits.has(key)) { const like = [...fits].find((x) => x[1] === pid)?.[0]; if (!has(pid).length && !like) throw new Error(`This sector is full, and nobody in it has ${this.repo(pid).name}. Remove an agent or use another sector.`); over.set(key, has(pid)[0]?.id || `new:${like}`) }
-    const later: { task: Task; key: string }[] = []
+    const named = (t: PlanTask) => (t.agent && p.agents.some((a) => a.id === t.agent && a.projects.includes(t.project)) ? t.agent : undefined), keyOf = (t: PlanTask) => `${t.role.toLowerCase()}|${t.engine}|${t.project}`
     for (const t of plan.tasks) {
-      const key = keyOf(t); let who = named(t), stand = who ? undefined : over.get(key)
-      if (stand && !stand.startsWith('new:')) who = stand
-      if (!who && !stand) { who = made.get(key); if (!who) { who = this.make({ role: t.role, engine: t.engine, folder: this.repo(t.project).path, projects: [t.project], model: t.engine === p.brain?.engine ? p.brain.model : '' }).id; made.set(key, who) } }
+      const key = keyOf(t); let who = named(t) || made.get(key)
+      if (!who) { who = this.make({ role: t.role, engine: t.engine, folder: this.repo(t.project).path, projects: [t.project], model: t.engine === p.brain?.engine ? p.brain.model : '' }).id; made.set(key, who) }
       const tid = id(); ids.set(t.id, tid)
-      const task: Task = { id: tid, title: t.title, detail: t.detail, agent: who || '', project: t.project, state: 'todo', deps: t.deps.map((x) => ids.get(x)!).filter(Boolean), wait: '', goal: plan.goal, review: t.review, at: Date.now() }
-      p.tasks.push(task); if (!who) later.push({ task, key: stand!.slice(4) })
+      const task: Task = { id: tid, title: t.title, detail: t.detail, agent: who, project: t.project, state: 'todo', deps: t.deps.map((x) => ids.get(x)!).filter(Boolean), wait: '', goal: plan.goal, review: t.review, at: Date.now() }
+      p.tasks.push(task)
     }
-    for (const x of later) x.task.agent = made.get(x.key)!
     p.plan = null; p.core.says = 'On it.'; this.tell('orbit', 'note', `Started ${plan.tasks.length} task${plan.tasks.length > 1 ? 's' : ''}: ${plan.tasks.map((t) => t.title).join(', ')}`); if (p.tasks.length > 300) p.tasks = p.tasks.slice(-300)
     this.changed(); this.next()
   }
@@ -225,12 +219,11 @@ export class Team {
   }
   private make(v: Partial<AgentProfile> & { role: string; engine: EngineId; folder: string; projects: string[] }): Agent {
     const p = this.p; this.check(v.engine, v.projects)
-    if (p.agents.length >= SECTOR_SIZE) throw new Error(`This sector is full: it holds ${SECTOR_SIZE} agents. Open another sector or remove an agent.`)
-    const taken = new Set(p.agents.map((a) => a.name.toLowerCase())), base = v.name?.trim() || NAMES.find((n) => !taken.has(n.toLowerCase())) || `Agent ${p.agents.length + 1}`
+    const taken = new Set(p.agents.map((a) => a.name.toLowerCase())), numbered = () => { let n = p.agents.length + 1; while (taken.has(`agent ${n}`)) n++; return `Agent ${n}` }, base = v.name?.trim() || NAMES.find((n) => !taken.has(n.toLowerCase())) || numbered()
     if (taken.has(base.toLowerCase()) || base.toLowerCase() === 'orbit') throw new Error(`There is already someone called ${base}.`)
     const used = (t: string) => p.agents.filter((a) => a.tint === t).length
     const a: Agent = { id: id(), name: clip(base, 24), role: clip(v.role.trim().replaceAll('_', ' ').replace(/^[a-z](?![A-Z])/, (c) => c.toUpperCase()) || 'Developer', 30), about: v.about || '', engine: v.engine, model: v.model || '', auto: v.auto || 'ask', folder: v.folder, projects: v.projects, project: v.projects[0], work: [], tint: PALETTE.some((c) => c[0] === v.tint) ? v.tint! : [...TINTS].sort((x, y) => used(x) - used(y))[0], command: v.command, tools: v.tools || [], skills: v.skills || [], capTokens: v.capTokens || 0, capUsd: v.capUsd || 0, createdAt: Date.now(), temp: v.temp, state: 'idle', status: 'Ready', mood: 'idle', task: '', log: [], raw: '', context: 0, days: [], changed: 0 }
-    p.agents.push(a); this.history('generated', { agent: a.name, engine: a.engine }); this.changed()
+    p.agents.push(a); this.history('generated', { agent: a.name, engine: a.engine }); if (p.agents.length === MANY_AGENTS + 1) this.tell('orbit', 'note', `This sector now has more than ${MANY_AGENTS} agents. ${MANY_NOTE}`); this.changed()
     return a
   }
   async edit(aid: string, v: Partial<AgentProfile>) {

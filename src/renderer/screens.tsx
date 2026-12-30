@@ -1,7 +1,7 @@
 import { Requirements } from './setup'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
-import { PERMITS, ENGINE_NAMES, pending, SECTOR_SIZE, today, type Agent, type EngineId, type Folder, type LogEntry, type Recipe, type Schedule, type Work } from '../shared'
+import { PERMITS, ENGINE_NAMES, pending, today, type Agent, type EngineId, type Folder, type LogEntry, type Recipe, type Schedule, type Work } from '../shared'
 import { Composer, Everyone, OutsideList, ProofTab, Rules, TokenLimits, Voice, HomeFolder } from './more'
 import { autoNote, AUTOS, Bar, Btn, BYPASS, cautions, Cautions, clock, Face, Field, FolderPick, has, Modal, modelList, modelOf, Models, money, num, ProjectPick, ready, repo, running, Seg, Setting, stateOf, Swatches, Switch, usable, used, when, where, type Ctx } from './ui'
 
@@ -121,7 +121,7 @@ export function SettingsScreen({ s, act, go, confirm, start }: Ctx & { start: st
       {!mine.length && <p class="dim" style={{ padding: '20px 0' }}>None yet. Generate an agent and give it a folder.</p>}
       <h3>Sectors</h3>
       <p class="dim small">Each sector is a workspace of its own, with its own Orbit, agents, log, memory, skills and limits.</p>
-      {s.sectors.map((x) => <div class="item row" key={x.id}><input aria-label="Sector name" style={{ maxWidth: 300 }} defaultValue={x.name} onBlur={(e) => e.currentTarget.value !== x.name && act('renameSector', x.id, e.currentTarget.value)} /><span class="grow dim">{x.agents.length} of {SECTOR_SIZE} agents{x.id === s.here ? ', you are here' : ''}</span>{s.sectors.length > 1 && <Btn disabled={x.agents.length > 0 || x.busy} title={x.agents.length ? 'Remove its agents first' : undefined} onClick={() => confirm({ title: `Remove ${x.name}?`, text: 'Its log, memory, skills and settings are deleted. This cannot be undone. Your project folders do not change.', yes: 'Remove', act: () => act('removeSector', x.id) })}>Remove sector</Btn>}</div>)}
+      {s.sectors.map((x) => <div class="item row" key={x.id}><input aria-label="Sector name" style={{ maxWidth: 300 }} defaultValue={x.name} onBlur={(e) => e.currentTarget.value !== x.name && act('renameSector', x.id, e.currentTarget.value)} /><span class="grow dim">{x.agents.length} agent{x.agents.length === 1 ? '' : 's'}{x.id === s.here ? ', you are here' : ''}</span>{s.sectors.length > 1 && <Btn disabled={x.agents.length > 0 || x.busy} title={x.agents.length ? 'Remove its agents first' : undefined} onClick={() => confirm({ title: `Remove ${x.name}?`, text: 'Its log, memory, skills and settings are deleted. This cannot be undone. Your project folders do not change.', yes: 'Remove', act: () => act('removeSector', x.id) })}>Remove sector</Btn>}</div>)}
     </>}
     {tab === 'permissions' && <>
       <Setting name="Bypass permissions" about="Every agent of this sector works without interruptions, under your responsibility" on={set.bypass} flip={(bypass) => (bypass ? confirm({ title: `Bypass permissions in ${s.sectors.find((x) => x.id === s.here)?.name}?`, text: BYPASS, yes: 'Turn on bypass', act: () => save({ bypass: true }) }) : save({ bypass: false }))} />

@@ -53,9 +53,19 @@ export class Scene {
   poke() { if (this.moved > 6) { this.moved = 0; return false } const m = this.g.chars[0]; m.vp = this.v.core ? 9 : 4; if (!this.v.core) m.burst = 0.3; return true }
 
   private spot(i: number, n: number) {
-    // Only old boards can have more than six in one place.
-    if (n > 6) return [i % 2 ? 87 : 13, 12 + (i >> 1) * (56 / (Math.ceil(n / 2) - 1))]
     const L = n > 4 ? [15, 40, 65] : [22, 60], R = n > 5 ? [15, 40, 65] : [22, 60], r = i >> 1; return i === 4 ? [13, L[2]] : i === 5 ? [87, R[2]] : i % 2 ? [87, R[r]] : [13, L[r]] }
+  /** How near the camera is to a sector, before the person zooms. */
+  private near() { return 0.9 * Math.min(1, Math.max(0.5, (this.w - (this.v.panel ? 404 : 0)) / this.w + 0.08)) }
+  /** More than six stand in columns on both sides of the core, inside what the window shows. The number of columns is the one that leaves them largest with a name that can be read. */
+  private crowd(n: number) {
+    const w = this.w, h = this.h - TOP, z = this.near(), free = w - (this.v.panel ? 404 : 0), inner = this.core(n) * 0.5, wide = this.half() - inner, up = (h * 0.4 - 48) / z, down = (h * 0.6 - (free < 780 ? 150 : 90)) / z, side = Math.ceil(n / 2)
+    let best = { cols: 1, rows: side, size: 0, cw: wide, ch: (up + down) / side, inner, top: 0 }
+    for (let cols = 1; cols <= side && (cols === 1 || (wide / cols) * z >= 52); cols++) { const rows = Math.ceil(side / cols), cw = wide / cols, label = (cw * z < 118 ? 20 : 44) / z, ch = Math.min((up + down) / rows, 156 * 0.78 + label + 24), size = Math.min(156, cw * 1.05, (ch - label) / 0.78); if (size > best.size) best = { cols, rows, size, cw, ch, inner, top: 0 } }
+    const all = best.rows * best.ch; return { ...best, size: Math.max(26, best.size), top: Math.max(-up, Math.min(-all / 2, down - all)) }
+  }
+  /** Half the width a team can use, and the size of the core, which makes room when many stand around it. */
+  private half() { return Math.min(this.w * 0.54, ((this.w - (this.v.panel ? 404 : 0)) / 2 - 8) / this.near()) }
+  private core(n = 0) { const s = Math.min(Math.max(460, this.h * 0.47), this.w * 0.5, this.h * 0.56); return n > 6 ? Math.min(s, this.half() * 0.74) : s }
   private centre(k: number) { const p = place(k); return { x: p[0] * this.w, y: p[1] * (this.h - TOP) } }
   private view() {
     const { w } = this, h = this.h - TOP, v = this.v, free = w - (v.panel ? 404 : 0), pan = this.pan
@@ -64,19 +74,20 @@ export class Scene {
       return { x: (a + b) / 2 + pan.x, y: (c + d) / 2 + pan.y, z: Math.min(0.56, free / (b - a + w * 0.98), (h - 250) / (d - c + h * 0.72)), ox: free / 2, oy: TOP + 54 + (h - 220) / 2 }
     }
     const p = this.centre(v.sec), f = v.phase === 'born' ? this.look : null
-    return { x: p.x + pan.x + (f ? f[0] : 0), y: p.y + pan.y + (f ? f[1] : 0), z: (v.phase === 'waking' ? 1.12 : !v.core ? 1.02 : f ? 0.98 : 0.9) * Math.min(1, Math.max(0.5, free / w + 0.08)) * this.zm, ox: free / 2, oy: TOP + h * 0.4 }
+    return { x: p.x + pan.x + (f ? f[0] : 0), y: p.y + pan.y + (f ? f[1] : 0), z: (v.phase === 'waking' ? 1.12 : !v.core ? 1.02 : f ? 0.98 : 0.9) / 0.9 * this.near() * this.zm, ox: free / 2, oy: TOP + h * 0.4 }
   }
   private lay() {
     const g = this.g, v = this.v, { w } = this, h = this.h - TOP, m = g.chars[0]; if (!m) return
     const home = this.centre(v.sec), K = g.cam; g.follow = v.follow
-    m.want = v.core ? v.mood : 'asleep'; m.sec = v.sec; m.tx = home.x; m.ty = home.y; m.ts = Math.min(Math.max(460, this.h * 0.47), w * 0.5, this.h * 0.56); m.tlife = v.core ? 1 : 0
+    m.want = v.core ? v.mood : 'asleep'; m.sec = v.sec; m.tx = home.x; m.ty = home.y; m.ts = this.core(v.beings.filter((x) => x.sec === v.sec).length); m.tlife = v.core ? 1 : 0
     for (let k = 0; k < v.sectors; k++) { const c = this.centre(k); const n = (g.nodes[k] ||= { g: 0, up: k < 2 ? 0 : k - 2, c: g.add({ node: true, rings: 2, tint: '#2f80ff', form: 0, open: 0.75, s: 0 }) }); n.x = n.c.x = n.c.tx = c.x; n.y = n.c.y = n.c.ty = c.y; n.on = v.core; n.c.ts = v.core && k !== v.sec ? 170 : 0; n.c.want = 'idle' }
     g.nodes.slice(v.sectors).forEach((n: any) => { n.on = false; n.c.ts = 0 })
-    const seen = new Set<string>()
-    for (const t of v.beings) {
-      const mates = v.beings.filter((x) => x.sec === t.sec), p = this.spot(mates.indexOf(t), mates.length), c0 = this.centre(t.sec); let c = this.A[t.id]; seen.add(t.id)
+    const seen = new Set<string>(), teams = new Map<number, Being[]>(); for (const t of v.beings) teams.set(t.sec, [...(teams.get(t.sec) || []), t])
+    const packs = new Map([...teams].filter(([, x]) => x.length > 6).map(([k, x]) => [k, this.crowd(x.length)]))
+    for (const [, mates] of teams) for (const [i, t] of mates.entries()) {
+      const q = packs.get(t.sec), at = i >> 1, p = q ? [50 + (((i % 2 ? 1 : -1) * (q.inner + q.cw * (q.cols - 0.5 - (at % q.cols)))) / w) * 100, 40 + ((q.top + Math.floor(at / q.cols) * q.ch + q.size * 0.4) * 100) / h] : this.spot(i, mates.length), c0 = this.centre(t.sec); let c = this.A[t.id]; seen.add(t.id)
       if (!c) { c = this.A[t.id] = g.add({ id: t.id, rings: 2, tint: t.tint, x: c0.x, y: c0.y }); const wait = this.births.get(t.id); if (wait !== undefined && !this.mq.matches) { c.bn = -wait; this.snap = false } else if (this.snap === false) { c.x = c0.x; c.y = c0.y } this.births.delete(t.id) }
-      c.many = mates.length > 4; c.sec = t.sec; c.tint = t.tint; c.want = t.mood; c.tx = c0.x + ((p[0] - 50) / 100) * w; c.ty = c0.y + ((p[1] - 40) / 100) * h; c.ts = !v.core ? 0 : mates.length > 4 ? 156 : 178
+      c.many = mates.length > 4; c.sec = t.sec; c.tint = t.tint; c.want = t.mood; c.tx = c0.x + ((p[0] - 50) / 100) * w; c.ty = c0.y + ((p[1] - 40) / 100) * h; c.ts = !v.core ? 0 : q ? q.size : mates.length > 4 ? 156 : 178; c.room = q ? q.cw : 0
       if (c.bn !== null) this.look = [(c.tx - c0.x) * 0.16, (c.ty - c0.y) * 0.12]
     }
     for (const id of Object.keys(this.A)) if (!seen.has(id)) { this.A[id].ts = 0; this.A[id].gone = true; if (this.A[id].s < 1) delete this.A[id] }
@@ -104,7 +115,7 @@ export class Scene {
       const c = this.A[id]; if (!c) { e.style.visibility = 'hidden'; return }
       const show = near * (c.bn !== null ? Math.min(1, Math.max(0, (c.bn - 4) * 1.4)) : c.ts > 0 ? 1 : 0) * Math.max(0, Math.min(1, (900 - Math.hypot(c.X - K.ox, c.Y - K.oy)) / 120))
       if (k === 'ask') { const right = c.X > K.ox; if (c.many) { put(e, Math.max(14, Math.min(w - 250, right ? c.X - c.S * 0.45 - 236 : c.X + c.S * 0.45)), Math.max(TOP + 50, Math.min(c.Y - 50, h - e.offsetHeight - 130)), show); return } const x = right ? Math.max(c.X - 118, w / 2 + formW / 2 - 12) : Math.min(c.X - 118, w / 2 - formW / 2 - 224); put(e, Math.max(14, Math.min(w - 250, x)), Math.min(c.Y + c.S * 0.37 + 58, h - e.offsetHeight - (right ? 20 : 90)), show); return }
-      e.style.paddingTop = `${(c.S * 0.74).toFixed(1)}px`; put(e, c.X - 95, c.Y - c.S * 0.37, show)
+      const W = c.room ? Math.min(190, c.room * K.z) : 190; e.style.width = `${W.toFixed(0)}px`; e.classList.toggle('tight', W < 118); e.style.paddingTop = `${(c.S * 0.74).toFixed(1)}px`; put(e, c.X - W / 2, c.Y - c.S * 0.37, show)
     })
   }
   zoom(f: number, e?: { clientX: number; clientY: number }) {

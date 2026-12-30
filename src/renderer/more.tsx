@@ -19,7 +19,7 @@ async function toWav(blob: Blob) {
 
 /** The box where the person writes to an agent: text, files, a screenshot, or their voice. */
 export function Composer({ s, act, a, small, project, after, children }: Pick<Ctx, 's' | 'act'> & { a: Agent; small?: boolean; project?: string; after?(): void; children?: preact.ComponentChildren }) {
-  const [note, setNote] = useState(''), [files, setFiles] = useState<Attached[]>([]), [mic, setMic] = useState<'' | 'on' | 'work'>(''), rec = useRef<MediaRecorder | null>(null), held = useRef(false), busy = running(a), full = s.space.agents.length >= 6
+  const [note, setNote] = useState(''), [files, setFiles] = useState<Attached[]>([]), [mic, setMic] = useState<'' | 'on' | 'work'>(''), rec = useRef<MediaRecorder | null>(null), held = useRef(false), busy = running(a)
   useEffect(() => { setNote(''); setFiles([]) }, [a.id])
   useEffect(() => () => { try { rec.current?.stream.getTracks().forEach((t) => t.stop()) } catch { /* already closed */ } }, [])
   const add = (list: (Attached | null | false)[]) => setFiles((f) => [...f, ...list.filter((x): x is Attached => !!x && !f.some((y) => y.path === x.path))].slice(0, 8))
@@ -46,7 +46,7 @@ export function Composer({ s, act, a, small, project, after, children }: Pick<Ct
         onKeyDown={(e) => { if (e.key === 'Alt' && !e.repeat && !mic && !note && s.settings.voice?.tool && s.settings.voice.model) { held.current = true; void speak() } }} onKeyUp={(e) => { if (e.key === 'Alt' && held.current) stop() }} onBlur={() => held.current && stop()} />
       <button type="button" class={`round${mic === 'on' ? ' live' : ''}`} aria-pressed={mic === 'on'} disabled={mic === 'work'} aria-label={mic === 'on' ? 'Stop listening' : 'Speak instead of typing'} title={s.settings.voice?.tool && s.settings.voice.model ? 'Speak instead of typing. Or hold Option in the empty box' : 'Typing by voice. Set it up in Settings, General'} onClick={speak}><Icon d="M12 4a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0v-5A2.5 2.5 0 0 0 12 4M6 11.5a6 6 0 0 0 12 0M12 17.5V20" /></button>
       {children}
-      {!small && !a.temp && <Btn big disabled={full} title={full ? 'This sector is full, so there is no room for a temp' : `A temp is a short-lived copy of ${a.name}. It does this one job beside ${a.name} and leaves when the job is in your folder`} onClick={() => send(true)}>Give to a temp</Btn>}
+      {!small && !a.temp && <Btn big title={`A temp is a short-lived copy of ${a.name}. It does this one job beside ${a.name} and leaves when the job is in your folder`} onClick={() => send(true)}>Give to a temp</Btn>}
       <Btn main big={!small} type="submit">Send</Btn>
     </div></form>
 }

@@ -1,10 +1,15 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path')
 const wake = async (t) => { await t.until('Orbit is asleep'); await t.click('Claude Code'); await t.click('Wake Orbit'); await t.until('Hi! I am Orbit.') }
 const make = async (t, v) => { const r = await t.call('generate', { role: 'Developer', engine: 'claude', auto: 'edit', folder: t.repo, ...v }); assert.ok(r.value, r.error); return r.value }
+const grow = async (t, n) => { for (let i = (await t.state()).space.agents.length; i < n; i++) await make(t, { role: ['API', 'iOS', 'Tests', 'Docs'][i % 4] }); await t.wait(1500); await t.until('Welcome to the team.', 60000); await t.wait(3500) }
+// Every name is on the screen and no two of them, nor two characters, cover each other.
+const apart = async (t, n) => { const r = await t.js(`[...document.querySelectorAll('.who')].map(e=>{const b=e.querySelector('b').getBoundingClientRect(),r=e.getBoundingClientRect();return{n:e.innerText,v:getComputedStyle(e).visibility,x:b.x,y:b.y,r:b.right,b:b.bottom,top:r.y}})`), W = await t.js('innerWidth'), H = await t.js('innerHeight'); box = await t.js(`[...document.querySelectorAll('.goal,.says')].map(e=>{const b=e.getBoundingClientRect();return{x:b.x,y:b.y,r:b.right,b:b.bottom}})`); assert.equal(r.length, n)
+  for (const a of r) for (const b of box) assert.ok(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y, `${a.n} is under the text box`)
+      for (const a of r) { assert.equal(a.v, 'visible', a.n); assert.ok(a.x >= 236 && a.r <= W && a.top >= 0 && a.b <= H, `outside: ${JSON.stringify(a)}`) } for (const [i, a] of r.entries()) for (const b of r.slice(i + 1)) assert.ok(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y, `${a.n} covers ${b.n}`) }
 module.exports = {
   async welcome(t) { await t.until('Before you start'); await t.until('Agent engines'); await t.wait(400); await t.shot('welcome-requirements'); await t.click('Continue to Orbit'); await t.until('Orbit is asleep'); await t.until('Projects come later'); await t.wait(500); await t.shot('welcome'); await t.click('Settings'); await t.until('Your installed command line tool'); await t.shot('welcome-settings') },
   async life(t) {
-    await t.call('saveSettings', { reviewPlans: true }); await t.until('Orbit is asleep'); await t.until('Default'); await t.wait(400); await t.shot('asleep'); await t.click('Wake Orbit'); await t.wait(3000); await t.shot('waking'); await t.until('Hi! I am Orbit.'); await t.shot('awake'); await t.wait(2700); await t.until('Give me an agent'); await t.shot('first'); await t.click('Generate your first agent'); await t.wait(500); await t.shot('first-form'); await t.click('Storefront'); await t.until('One project'); await t.type('Name', 'Ada'); await t.click('Generate'); await t.until('Welcome to the team.', 20000)
+    await t.call('saveSettings', { reviewPlans: true }); await t.until('Orbit is asleep'); await t.until('Default'); await t.wait(400); await t.shot('asleep'); await t.click('Wake Orbit'); await t.wait(3000); await t.shot('waking'); await t.until('Hi! I am Orbit.'); await t.shot('awake'); await t.wait(2700); await t.until('Give me an agent'); await t.shot('first'); await t.press('Generate your first agent'); await t.until('Choose a folder first'); await t.wait(500); await t.shot('first-form'); await t.click('Storefront'); await t.until('One project'); await t.type('Name', 'Ada'); await t.click('Generate'); await t.until('Welcome to the team.', 20000)
     await t.type('Goal', 'Build it'); await t.enter('Goal'); await t.until('The plan'); await t.wait(700); await t.shot('plan'); await t.click('Details'); await t.wait(100); await t.click('Start'); await t.wait(2600); await t.shot('birth')
     await t.until('May I'); await t.wait(6500); await t.shot('asks'); await t.click('Allow'); await t.wait(400); await t.until('May I'); await t.click('Allow'); await t.until('ready for you'); await t.wait(1200); await t.shot('done')
     await t.click('Needs you'); await t.until('is ready'); await t.shot('inbox'); await t.click('Review the change', 1); await t.until('Includes the work'); await t.shot('changes'); await t.click('Apply to my folder'); await t.until('no changes waiting'); assert.ok(fs.existsSync(path.join(t.repo, 'app.txt')) && fs.existsSync(path.join(t.repo, 'api.txt')))
@@ -111,9 +116,18 @@ module.exports = {
     const fill = async (n) => { for (let i = 0; i < n; i++) await make(t, { role: ['API', 'iOS', 'Tests', 'Docs'][i % 4] }); await t.until('Welcome to the team.', 40000) }
     await wake(t); await fill(6); for (const n of [6, 2]) { await t.call('addSector', ''); await wake(t); await fill(n) } await t.call('visit', 'main'); await t.wait(3000); assert.equal((await t.state()).sectors.length, 3); await t.shot('crowd'); await t.click('See all sectors'); await t.wait(2200); await t.shot('crowd-far'); await t.click('Go to Core'); await t.wait(2000); await t.shot('crowd-near')
     const s = await t.state(); await t.call('say', s.space.agents[0].id, 'RUN deploy now'); await t.call('say', s.space.agents[1].id, 'RUN npm test'); await t.wait(1500); await t.shot('crowd-ask'); await t.call('say', s.space.agents[2].id, 'BROKEN'); await t.wait(800); await t.click('Usage'); await t.wait(300); await t.shot('usage2')
-    t.win.setContentSize(1080, 720); await t.click('Orbit'); await t.wait(1500); await t.shot('small'); assert.match(await t.text(), /This sector is full/); await t.click('Sector 3'); await t.wait(1500); await t.click('Generate an agent'); await t.wait(900); await t.shot('small-generate')
+    t.win.setContentSize(1080, 720); await t.click('Orbit'); await t.wait(1500); await t.shot('small'); await t.click('Sector 3'); await t.wait(1500); await t.click('Generate an agent'); await t.wait(900); await t.shot('small-generate')
   }
   ,
+  // More than six agents, and the warning above twenty.
+  async many(t) {
+    await wake(t); await t.wait(2700); await t.press('Generate your first agent'); await t.until('Choose a folder first'); await t.click('Cancel')
+    for (const n of [7, 20]) { await grow(t, n); await t.shot('many-' + n); await apart(t, n) }
+    await t.press('Generate an agent'); await t.until('already has 20 agents'); await t.click('Storefront', 1); await t.until('Generate anyway'); await t.wait(400); await t.shot('many-warning'); await t.click('Generate anyway'); await t.wait(1500); await t.until('Welcome to the team.', 20000); assert.equal((await t.state()).space.agents.length, 21)
+  },
+  async swarm(t) {
+    await wake(t); await grow(t, 40); await t.shot('swarm'); await apart(t, 40); await t.call('saveSettings', { dock: false }); await t.wait(1800); await t.shot('swarm-wide'); await apart(t, 40); await t.call('saveSettings', { dock: true }); t.win.setContentSize(1080, 720); await t.wait(1800); await t.shot('swarm-small'); await apart(t, 40)
+  },
   // Attachments, proof, lessons, temps, rules and triggers, the outside, token limits and the night shift.
   async setup(t) {
     // The first start opens on the requirements. Claude Code has a newer version, and its own updater brings it.
