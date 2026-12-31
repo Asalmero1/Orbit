@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
-import { PERMITS, isBusy, pending, SECTOR_KEYS, type Mood, type SectorConfig, type SectorView, type Settings, type Space, type Trigger } from '../shared'
+import { PALETTE, PERMITS, isBusy, pending, SECTOR_KEYS, tokensUsed, type Mood, type SectorConfig, type SectorView, type Settings, type Space, type Trigger } from '../shared'
 import type { Snap } from './home'
 import { Skills } from './skills'
 import { clip, id, readJson, writeJson } from './store'
@@ -136,6 +136,7 @@ export class Sectors {
       if (out.do === 'send') { out.agent = undefined; out.hold = false } else { out.sealed = out.to = undefined }
       return out
     })
+    if (v.chief) { const name = clip(String(v.chief.name || '').trim(), 24); if (this.here.team.space.agents.some((a) => a.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already someone called ${name}.`); v.chief = { name: name.toLowerCase() === 'orbit' ? '' : name, tint: PALETTE.some((x) => x[0] === v.chief!.tint) ? v.chief.tint : '' } }
     for (const k of SECTOR_KEYS) if (v[k] !== undefined && k !== 'skills') c[k] = v[k]
     if (v.limits) c.limits = { ...freshConfig().limits, ...v.limits, tokens: { ...freshConfig().limits.tokens, ...v.limits.tokens } }
     this.save(); if (v.allow || v.bypass !== undefined) this.here.team.recheck(); if (v.triggers) void this.listen(); this.host.changed()
@@ -185,6 +186,7 @@ export class Sectors {
       if (Array.isArray(c.allow)) k.allow = PERMITS.map((x) => x.id).filter((x) => c.allow!.includes(x))
       if (Array.isArray(c.recipes)) k.recipes = c.recipes.filter((r) => r && typeof r.text === 'string').slice(0, 30).map((r) => ({ id: text(r.id, 20) || id(), name: text(r.name, 60), text: text(r.text, 4000) }))
       if (c.limits && typeof c.limits === 'object') k.limits = { ...base.limits, ...k.limits, loops: c.limits.loops !== false, spend: c.limits.spend !== false, silent: c.limits.silent !== false, dayUsd: Math.max(0, +c.limits.dayUsd || 0), tokens: { ...base.limits.tokens, ...Object.fromEntries(Object.entries(c.limits.tokens || {}).filter(([n]) => n in base.limits.tokens).map(([n, x]) => [n, Math.max(0, +x || 0)])) } }
+      if (c.chief && typeof c.chief === 'object') k.chief = { name: text((c.chief as any).name, 24), tint: PALETTE.some((x) => x[0] === (c.chief as any).tint) ? (c.chief as any).tint : '' }
       s.team.recheck()
       for (const a of Array.isArray(v.agents) ? v.agents : []) {
         const p = s.team.space, now = p.agents.find((x) => x.id === a.id) || p.agents.find((x) => x.name === a.name), name = text(a.name, 24) || 'An agent'
@@ -196,6 +198,8 @@ export class Sectors {
           else { await s.team.generate({ ...own, auto, name, engine: a.engine as any, model: text(a.model, 80), folder: a.folder }); notes.push(`${name} is back in ${s.name}.`) }
         } catch (e: any) { notes.push(`${name} was not brought back: ${String(e?.message || e)}`) }
       }
+      // Sub-agents find their leaders again by name, once everyone is back.
+      for (const a of Array.isArray(v.agents) ? v.agents : []) { const p = s.team.space, me = p.agents.find((x) => x.name === a.name), lead = a.lead && p.agents.find((x) => x.name === a.lead); if (me && lead && me.boss !== lead.id) await s.team.edit(me.id, { boss: lead.id }).catch(() => {}) }
       const n = s.team.restoreMemories(v.memories); if (n) notes.push(`${n} ${n === 1 ? 'memory is' : 'memories are'} back in ${s.name}.`)
     }
     if (this.list.some((s) => s.id === back)) this.at = back
@@ -203,10 +207,11 @@ export class Sectors {
   }
 
   view(): SectorView[] {
-    return this.list.map(({ id, name, team: { space: p } }) => ({
+    return this.list.map((s) => { const { id, name, team: { space: p } } = s, tokens = tokensUsed(p).day, cap = this.settings(s).limits.tokens?.day || 0; return {
       id, name, awake: !!p.brain, busy: p.agents.some(isBusy) || p.core.state === 'thinking', waiting: p.asks.length + p.agents.reduce((n, a) => n + pending(a).length, 0),
-      agents: p.agents.map((a) => ({ id: a.id, tint: a.tint, mood: (p.brain || isBusy(a) ? a.mood : 'asleep') as Mood }))
-    }))
+      agents: p.agents.map((a) => ({ id: a.id, name: a.name, tint: a.tint, boss: a.boss, mood: (p.brain || isBusy(a) ? a.mood : 'asleep') as Mood })),
+      chief: p.brain?.model || '', orbit: s.config.chief?.name || 'Orbit', tint: s.config.chief?.tint || '', tokens, pct: cap ? Math.min(999, Math.round((tokens / cap) * 100)) : null
+    } })
   }
   get asks() { return this.list.reduce((n, s) => n + s.team.space.asks.length, 0) }
   async survey() { for (const s of this.list) await s.team.survey() }

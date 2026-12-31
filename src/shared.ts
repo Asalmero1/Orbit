@@ -39,6 +39,8 @@ export interface Change { files: FileDiff[]; base: string; head: string; check?:
 
 /** A Git project that at least one agent has in its folder. */
 export interface Repo { id: string; path: string; name: string; branch: string; dirty: boolean; localOnly: boolean; check: string
+  /** A folder without version control. Orbit keeps a history for it in its own data. */
+  plain?: boolean
   /** The newest run on GitHub that Orbit has looked at. */
   ci?: string
   /** The check command was found by Orbit, not written by the person. */
@@ -60,6 +62,8 @@ export interface AgentProfile {
   capTokens: number; capUsd: number; createdAt: number
   /** Set on a temp: an agent made for one job, named after the one it helps. It leaves when the job is in the folder. */
   temp?: string
+  /** Set on a sub-agent: the leader it works for. Leaders take work from Orbit and hand parts of it down. */
+  boss?: string
 }
 export interface Agent extends AgentProfile {
   state: RunState; status: string; mood: Mood; task: string; log: LogEntry[]; raw: string
@@ -69,6 +73,8 @@ export interface Agent extends AgentProfile {
   tripped?: string
 }
 export interface Task { id: string; title: string; detail: string; agent: string; project: string; state: TaskState; deps: string[]; wait: string; goal: string; result?: string; review?: boolean; at: number; proof?: Proof[]
+  /** The leader that handed it down. It hears when the task is finished. */
+  from?: string
   /** How many files of it went into the person's folder. */
   placed?: number
   /** Files the person attached, by their full path. They are put into the agent's copy when it starts. */
@@ -123,6 +129,10 @@ export interface Recipe { id: string; name: string; text: string }
 
 export interface Settings {
   follow: boolean; notify: boolean; speak: boolean; dock: boolean; reviewPlans: boolean
+  /** Organization mode: Orbit is the chief, agents are leaders and each leader can have sub-agents. `plain` shows it as a chart of cards. */
+  org: boolean; plain: boolean
+  /** The name and colour the person gave this sector's Orbit. Empty ones mean Orbit, in its own blue. */
+  chief?: { name: string; tint: string }
   /** Finished changes go into the person's folder by themselves, uncommitted. Off, each one waits for a yes. */
   direct: boolean
   /** What every agent here may do without asking, and whether all of them skip nearly every question. */
@@ -154,10 +164,14 @@ export interface Need { id: string; name: string; group: 'base' | 'engine' | 'ex
 export interface EngineStatus { id: EngineId; installed: boolean; signedIn: boolean | null; version: string; detail: string; models: Model[] }
 
 /** The settings each sector has for itself. The others are the same everywhere. */
-export const SECTOR_KEYS = ['reviewPlans', 'direct', 'allow', 'bypass', 'rules', 'triggers', 'recipes', 'localModel', 'limits', 'mcp', 'skills'] as const
+export const SECTOR_KEYS = ['reviewPlans', 'direct', 'allow', 'bypass', 'rules', 'triggers', 'recipes', 'localModel', 'limits', 'mcp', 'skills', 'chief'] as const
 export type SectorConfig = Pick<Settings, (typeof SECTOR_KEYS)[number]>
 /** What the window shows of every sector, also of those it is not in. */
-export interface SectorView { id: string; name: string; awake: boolean; busy: boolean; waiting: number; agents: { id: string; tint: string; mood: Mood }[] }
+export interface SectorView { id: string; name: string; awake: boolean; busy: boolean; waiting: number; agents: { id: string; name: string; tint: string; mood: Mood; boss?: string }[]
+  /** The model of its Orbit, tokens used today, and how much of the sector's daily limit that is. Null when it has no limit. */
+  chief: string; tokens: number; pct: number | null
+  /** What the person calls its Orbit, and its colour. Empty for the blue it was born with. */
+  orbit: string; tint: string }
 
 /** Everything in one sector: its Orbit, its agents and the projects they bring. */
 export interface Space {
@@ -166,8 +180,10 @@ export interface Space {
   /** Tokens by the hour, for limits over a few hours or weeks. */
   spent: { at: number; tokens: number }[]
   night: Night | null; reports: Report[]; outside: Outside[]
+  /** Questions of sub-agents today: those a leader settled, and those that still reached the person. */
+  org?: { date: string; settled: number; reached: number }
 }
-export interface Folder { path: string; name: string; projects: { id: string; name: string; localOnly: boolean }[] }
+export interface Folder { path: string; name: string; projects: { id: string; name: string; localOnly: boolean; plain?: boolean }[] }
 /** `space` and `settings` are those of the sector on screen, `here`. */
 export interface Snapshot { here: string; sectors: SectorView[]; space: Space; recent: { path: string; name: string }[]; settings: Settings; engines: EngineStatus[]; checking: boolean; needs: Need[]; surveying: boolean; home: { path: string; backups: HomeBackup[]; note: string }; platform: string; version: string
   /** GitHub's own tool is installed, so builds there can be watched. */
@@ -177,6 +193,10 @@ export interface Snapshot { here: string; sectors: SectorView[]; space: Space; r
 
 export type Pushed = { kind: 'state'; state: Snapshot } | { kind: 'pulse'; from: string; to: string } | { kind: 'open'; screen: string; agent?: string } | { kind: 'speak'; text: string }
 export const today = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+/** Tokens an agent used today. */
+export const tokensToday = (a: Pick<Agent, 'days'>) => (a.days.at(-1)?.date === today() ? a.days.at(-1)!.tokens : 0)
+/** Leaders first, each followed by its sub-agents. A sub-agent whose leader is gone counts as a leader. */
+export function ranks<T extends { id: string; boss?: string }>(list: T[]): { lead: T; subs: T[] }[] { const ids = new Set(list.filter((a) => !a.boss).map((a) => a.id)); return list.filter((a) => !a.boss || !ids.has(a.boss)).map((lead) => ({ lead, subs: list.filter((a) => a.boss === lead.id && ids.has(lead.id)) })) }
 const BUSY = ['queued', 'thinking', 'working', 'waiting']
 export const isBusy = (a: Agent) => BUSY.includes(a.state)
 /** Finished changes that wait for the person. */

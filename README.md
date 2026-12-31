@@ -8,8 +8,15 @@ Orbit runs on your computer. There is no account, no tracking and no server of o
 
 > Version 0.6, early and experimental. Try it first on a project you can afford to experiment with.
 
-## Not released yet
+## New in 0.7.0-beta.2
 
+- **Organization mode.** A switch in the header turns a team into an organization: Orbit is the chief, your agents are leaders, and each leader can have sub-agents of its own, on any engine and model. A leader hands parts of its work to its sub-agents and hears when they finish. A sub-agent's question goes to its leader first, and only what the leader cannot decide reaches you. Every sector is a department, and the overview shows the whole company with you on top. Usage is shown in percent.
+- **Reorganize by dragging.** In organization mode, drag an agent onto a leader to put it under that leader, or onto the chief to make it a leader. It works in space, in the Plain chart and in the team list. A leader that moves takes its sub-agents along.
+- **Right-click an agent.** Open it, restart it with a clear head, move it in the organization, or delete it after a confirmation.
+- **Your own chiefs.** Click a department's Orbit to give it a name and a colour of its own. Both show in the department, in the overview and in Plain.
+- **Reset everything.** Under Settings, General. Orbit says what is deleted and what is kept, asks you to type "reset", and then starts again as on the first day. Your project folders are not touched, and the Orbit folder stays with a fresh backup unless you choose to delete it too.
+- **Any folder.** An agent can work in a folder that has no Git. Orbit says so when you choose it, keeps its own record of the folder to measure and undo changes, and writes nothing of Git into it.
+- **Space or Plain.** In organization mode, a second switch shows the same team as a calm chart of cards. The two views change into one another.
 - **As many agents as you want.** A sector is no longer limited to six. Above twenty, Orbit says that things may slow down or fail, and lets you go on.
 - **"Generate your first agent" works.** The button under Orbit did not react to the mouse.
 

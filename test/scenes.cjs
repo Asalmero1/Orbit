@@ -125,6 +125,87 @@ module.exports = {
     for (const n of [7, 20]) { await grow(t, n); await t.shot('many-' + n); await apart(t, n) }
     await t.press('Generate an agent'); await t.until('already has 20 agents'); await t.click('Storefront', 1); await t.until('Generate anyway'); await t.wait(400); await t.shot('many-warning'); await t.click('Generate anyway'); await t.wait(1500); await t.until('Welcome to the team.', 20000); assert.equal((await t.state()).space.agents.length, 21)
   },
+  // Organization mode: the chief, its leaders and their sub-agents, the company seen from afar, and the same as a chart of cards.
+  async arrange(t) {
+    await wake(t); await t.call('saveSettings', { dock: false, org: true }); const id = {}, find = async (n) => (await t.state()).space.agents.find((a) => a.name === n)
+    for (const name of ['Nova', 'Iris']) id[name] = await make(t, { name, role: 'API' }); await t.until('Welcome to the team.', 40000); await t.wait(3000)
+    for (const [boss, name] of [['Nova', 'Kai'], ['Nova', 'Luna'], ['Iris', 'Pia']]) id[name] = await make(t, { name, role: 'Tests', boss: id[boss], folder: undefined }); await t.wait(1500); await t.until('Welcome to the team.', 60000); await t.wait(3400)
+    const mid = (sel, n) => t.js(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(sel)})].find(e=>e.querySelector('b').innerText.trim()===${JSON.stringify(n)});if(!e)throw new Error('nobody called ${n} in ${sel}');const r=(${JSON.stringify(sel)}==='.who'?e.querySelector('b'):e).getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`)
+    const mouse = async (type, p, o = {}) => { t.w.sendInputEvent({ type, x: p.x, y: p.y, ...o }); await t.wait(70) }
+    const carry = async (a, b, shot) => { await mouse('mouseMove', a); await mouse('mouseDown', a, { button: 'left', clickCount: 1 }); for (let i = 1; i <= 8; i++) await mouse('mouseMove', { x: Math.round(a.x + ((b.x - a.x) * i) / 8), y: Math.round(a.y + ((b.y - a.y) * i) / 8) }, { button: 'left' }); await t.wait(250); if (shot) await t.shot(shot); const said = await t.js(`document.querySelector('.ghost')?.innerText.replace(/\\s+/g,' ')||''`); await mouse('mouseUp', b, { button: 'left', clickCount: 1 }); await t.wait(500); return said }
+    // In space: Kai is carried from Nova's team onto Iris, then onto the chief.
+    assert.match(await carry(await mid('.who', 'Kai'), await mid('.who', 'Iris'), 'arrange-carry'), /Kai Goes under Iris/); assert.equal((await find('Kai')).boss, id.Iris); await t.until('Kai now reports to Iris.'); assert.equal(await t.js(`document.querySelectorAll('.ghost').length`), 0); assert.ok(!(await t.text()).includes('Activity'), 'a drag is not a click')
+    await t.wait(2800); await t.shot('arrange-moved'); const core = await t.js(`(()=>{const r=document.querySelector('.core').getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`)
+    assert.match(await carry(await mid('.who', 'Kai'), core, 'arrange-lead'), /Becomes a leader, under Orbit/); assert.equal((await find('Kai')).boss, undefined); await t.wait(2800)
+    // In the team list: a leader goes under another one and its sub-agents go with it. Dropped on nothing, nothing changes.
+    assert.match(await carry(await mid('.mate', 'Nova'), await mid('.mate', 'Pia')), /Nova Goes under Iris, with its 1 sub-agent/); assert.deepEqual([(await find('Nova')).boss, (await find('Luna')).boss], [id.Iris, id.Iris]); await t.wait(2600)
+    assert.match(await carry(await mid('.mate', 'Luna'), { x: 700, y: 60 }), /Drop it on a leader, or on Orbit/); assert.equal((await find('Luna')).boss, id.Iris)
+    // The chart of cards: Luna is dropped on Kai's card.
+    await t.click('Plain view'); await t.wait(1600); assert.match(await carry(await mid('.rowline', 'Luna'), await mid('.ohead', 'Kai'), 'arrange-plain'), /Luna Goes under Kai/); assert.equal((await find('Luna')).boss, id.Kai); await t.wait(600); await t.shot('arrange-plain-after')
+    // The right click: its menu, a restart, a move without the mouse, and a delete that asks first.
+    const right = async (sel, n) => { const p = await mid(sel, n); await mouse('mouseMove', p); t.w.sendInputEvent({ type: 'contextMenu', x: p.x, y: p.y }); await t.wait(60); if (!(await t.js(`document.querySelectorAll('.menu').length`))) await t.js(`document.elementFromPoint(${p.x},${p.y}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:${p.x},clientY:${p.y}}))`); await t.wait(300) }, items = () => t.js(`[...document.querySelectorAll('.menu button')].map(e=>e.innerText.trim())`)
+    await right('.rowline', 'Luna'); assert.deepEqual(await items(), ['Open', 'Restart', 'Make it a leader', 'Move under Iris', 'Delete…']); await t.shot('arrange-menu'); const box = await t.js(`(()=>{const r=document.querySelector('.menu').getBoundingClientRect();return r.x>=0&&r.y>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()`); assert.ok(box, 'the menu is inside the window')
+    await t.click('Move under Iris'); await t.wait(500); assert.equal((await find('Luna')).boss, id.Iris); assert.equal(await t.js(`document.querySelectorAll('.menu').length`), 0)
+    await right('.mate', 'Iris'); assert.deepEqual(await items(), ['Open', 'Restart', 'Move under Kai', 'Delete…']); await t.js(`dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`); await t.wait(200); assert.equal(await t.js(`document.querySelectorAll('.menu').length`), 0)
+    await t.call('say', id.Pia, 'WRITE a.txt SLOW'); await t.wait(500); await right('.mate', 'Pia'); await t.click('Restart'); await t.until('Pia starts again with a clear head.'); await t.wait(4500); const pia = await find('Pia'); assert.equal(pia.state, 'idle'); assert.ok(pia.changed > 0)
+    await right('.mate', 'Iris'); await t.click('Delete…'); await t.until('Delete Iris?'); await t.until('Its 3 sub-agents stay, as leaders.'); await t.wait(300); await t.shot('arrange-delete'); assert.ok(await find('Iris')); await t.click('Cancel'); await t.wait(200); assert.ok(await find('Iris'))
+    await right('.mate', 'Iris'); await t.click('Delete…'); await t.until('Delete Iris?'); await t.click('Delete'); await t.wait(1200); const s = await t.state(); assert.ok(!s.space.agents.some((a) => a.name === 'Iris')); assert.ok(s.space.agents.every((a) => !a.boss || a.boss === id.Kai))
+    // Classic has the menu too, without the part about the organization.
+    await t.click('Plain view'); await t.wait(600); await t.click('Classic'); await t.wait(2600); await right('.who', 'Kai'); assert.deepEqual(await items(), ['Open', 'Restart', 'Delete…']); await t.click('Open'); await t.until('Activity'); await t.shot('arrange-open')
+  },
+  async org(t) {
+    await wake(t); await t.call('saveSettings', { dock: false }); const lead = {}, see = async (sel) => t.js(`[...document.querySelectorAll(${JSON.stringify(sel)})].filter(e=>getComputedStyle(e).visibility==='visible'&&+getComputedStyle(e).opacity>0.5).map(e=>{const r=e.getBoundingClientRect();return{n:e.innerText.replace(/\\s+/g,' ').trim(),x:r.x,y:r.y,r:r.right,b:r.bottom}})`)
+    for (const [name, role, tint] of [['Nova', 'Backend', '#1f6dff'], ['Iris', 'iOS', '#14b8c4'], ['Milo', 'Web', '#5a3ff0'], ['Juno', 'Platform', '#ffb23f']]) lead[name] = await make(t, { name, role, tint, model: 'claude-fable-5-1' })
+    await t.until('Welcome to the team.', 40000); await t.wait(3200)
+    for (const [boss, name, role, tint] of [['Nova', 'Kai', 'API', '#4fb4ff'], ['Nova', 'Ezra', 'DB', '#0a9be8'], ['Nova', 'Luna', 'Tests', '#9b5cff'], ['Iris', 'Pia', 'Views', '#ff7a59'], ['Iris', 'Hugo', 'Tests', '#14b8c4'], ['Milo', 'Zoe', 'UI', '#ff5fb8'], ['Milo', 'Theo', 'Docs', '#5a3ff0'], ['Juno', 'Sol', 'CI', '#35d08a']]) await make(t, { name, role, tint, boss: lead[boss], folder: undefined, model: 'claude-opus-5-6' })
+    await t.wait(1500); await t.until('Welcome to the team.', 60000); await t.wait(3200)
+    let s = await t.state(); await t.call('renameSector', s.sectors[0].id, 'Engineering'); assert.equal(s.space.agents.find((a) => a.name === 'Kai').boss, lead.Nova); assert.equal(s.space.agents.find((a) => a.name === 'Kai').folder, t.repo)
+    // Classic keeps everyone side by side. Organization puts the chief on top, the leaders in a row and their sub-agents below.
+    await t.shot('org-classic'); await t.click('Organization'); await t.until('Chief of Engineering'); await t.wait(2600); await t.shot('org-space')
+    const who = await see('.who'), at = (n) => who.find((x) => x.n.startsWith(n)) || assert.fail(`no ${n} in ${who.map((x) => x.n)}`), W = await t.js('innerWidth'), H = await t.js('innerHeight'); assert.equal(who.length, 12)
+    for (const [a, b] of [['Nova', 'Iris'], ['Iris', 'Milo'], ['Milo', 'Juno']]) { assert.ok(at(a).x < at(b).x, `${a} left of ${b}`); assert.ok(Math.abs(at(a).y - at(b).y) < 4, 'leaders stand in one row') }
+    for (const [boss, sub] of [['Nova', 'Kai'], ['Nova', 'Luna'], ['Iris', 'Pia'], ['Juno', 'Sol']]) { assert.ok(at(sub).y > at(boss).b, `${sub} stands below ${boss}`); assert.ok(Math.abs((at(sub).x + at(sub).r) / 2 - (at(boss).x + at(boss).r) / 2) < 150, `${sub} stands under ${boss}`) }
+    for (const a of who) assert.ok(a.x >= 236 && a.r <= W && a.y > 60 && a.b < H, `outside: ${JSON.stringify(a)}`)
+    const chips = await see('.teamchip'), says = (await see('.says,.goal')); assert.equal(chips.length, 4); assert.match(chips[0].n, /Backend leader · Fable 5\.1 3 sub-agents on Opus 5\.6 · 0%/); for (const [i, c] of chips.entries()) for (const d of chips.slice(i + 1)) assert.ok(c.r <= d.x || d.r <= c.x, `${c.n} covers ${d.n}`)
+    for (const c of chips) for (const b of says) assert.ok(c.b <= b.y || c.r <= b.x || b.r <= c.x, `${c.n} lies on the text below`)
+    assert.match(await t.text(), /Usage today/); assert.match(await t.text(), /Settled by leaders\s+0 questions/)
+    // The person names the chief of a department and gives it a colour.
+    await t.js(`document.querySelector('.chief').click()`); await t.until('The chief of Engineering'); await t.js(`(()=>{const i=document.querySelector('.modal input, dialog input, form input[placeholder=Orbit]')||document.querySelector('input[placeholder=Orbit]');i.value='Atlas';i.dispatchEvent(new Event('input',{bubbles:true}))})()`); await t.click('Mint'); await t.wait(300); await t.shot('org-chief-form'); await t.click('Save'); await t.until('Atlas'); await t.wait(1200)
+    s = await t.state(); assert.equal(s.sectors[0].orbit, 'Atlas'); assert.ok(s.sectors[0].tint); assert.match((await see('.chief'))[0].n, /Atlas Chief of Engineering/); await t.shot('org-chief')
+    // A sub-agent is made from its leader's card, in the leader's folder.
+    await t.click('Add a sub-agent for Juno'); await t.until('A sub-agent for Juno'); await t.until("It works in Juno's folder"); await t.wait(500); await t.shot('org-sub-form'); await t.click('Cancel'); await t.wait(600)
+    // Other departments, and the company from afar with the person on top.
+    for (const [sec, list] of [['Data', [['Remy', 'Pipelines', '#35d08a', ['Ada', 'Bo']], ['Cleo', 'Analytics', '#0a9be8', ['Max']]]], ['Design', [['Wren', 'Design', '#ff5fb8', ['Sky', 'Rio']], ['Tess', 'Research', '#9b5cff', []]]]]) {
+      await t.call('addSector', sec); await wake(t); for (const [name, role, tint, subs] of list) { const id = await make(t, { name, role, tint }); for (const n of subs) await make(t, { name: n, role: 'Helper', boss: id, folder: undefined }) } await t.wait(1500); await t.until('Welcome to the team.', 60000); await t.wait(2500) }
+    await t.call('saveSettings', { chief: { name: 'Pixel', tint: '#ff5fb8' } }); await Promise.resolve(t.call('saveSettings', { chief: { name: 'Wren', tint: '' } })).catch(() => 0) // taken by an agent, so it is refused
+    s = await t.state(); assert.deepEqual(s.sectors.map((x) => x.orbit), ['Atlas', 'Orbit', 'Pixel']); await t.call('visit', s.sectors[0].id); await t.wait(2500); await t.click('Overview'); await t.until('Everything here begins with you'); await t.wait(3200); await t.shot('org-company')
+    const you = (await see('.youtext'))[0], depts = await see('.dept'), minis = await see('.mini'), places = await see('.place'); assert.ok(you, 'the person is on top'); assert.equal(depts.length, 3); assert.equal(minis.length, 8); assert.equal(places.length, 3)
+    assert.match(depts[0].n, /4 leaders · 8 sub-agents/); assert.match(depts[1].n, /2 leaders · 3 sub-agents/); assert.match(places[0].n, /Engineering Atlas, chief/); assert.match(places[1].n, /Data Orbit, chief/); assert.match(places[2].n, /Design Pixel, chief/); for (const d of [...depts, ...minis, ...places]) { assert.ok(d.y > you.y, `${d.n} is below the person`); assert.ok(d.x >= 236 && d.r <= W, `outside: ${JSON.stringify(d)}`) }
+    assert.match(await t.text(), /3 departments, 21 agents/)
+    // The same as a calm chart of cards, and back.
+    await t.click('Plain view'); await t.wait(1500); await t.shot('org-plain-company'); assert.equal((await see('.chart .ocard')).length, 3); assert.equal((await see('.who,.mini,.dept')).length, 0)
+    await t.click('Overview'); await t.wait(1500); await t.shot('org-plain'); const cards = await see('.chart .ocard'); assert.equal(cards.length, 5); assert.match(cards[0].n, /Atlas · Chief of Engineering/); assert.match(cards[1].n, /Nova Backend leader Fable 5\.1 .*Kai API · Opus 5\.6 Ezra DB · Opus 5\.6 Luna Tests · Opus 5\.6 \+ Sub-agent/)
+    for (const c of cards) assert.ok(c.x >= 236 && c.r <= W, `outside: ${JSON.stringify(c)}`); assert.ok(cards.slice(1).every((c) => c.y > cards[0].b), 'leaders are below the chief')
+    await t.click('+ Sub-agent', 3); await t.until('A sub-agent for Juno'); await t.click('Cancel'); await t.wait(300)
+    await t.click('Plain view'); await t.wait(180); await t.shot('org-changing'); await t.wait(2400); assert.equal((await see('.chart')).length, 0); assert.equal((await see('.who')).length, 12); await t.shot('org-back')
+    await t.click('Classic'); await t.wait(2600); await t.shot('org-classic-again'); assert.equal((await see('.teamchip,.chief')).length, 0); assert.equal((await t.state()).settings.org, false)
+  },
+  async plain(t) {
+    const dir = path.join(t.tmp, 'Recipes'); fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'soup.md'), '# Soup\n'); await wake(t)
+    await t.click('Generate an agent'); await t.until('Any folder works'); await t.click('Recipes'); await t.until('Recipes has no Git or other version control'); await t.wait(500); await t.shot('plain-form'); await t.type('Name', 'Basil'); await t.click('Generate'); await t.until('Welcome to the team.', 30000)
+    assert.equal((await t.state()).space.projects[0].plain, true); await t.click('Settings'); await t.click('Projects'); await t.until('no version control'); await t.wait(400); await t.shot('plain-settings'); assert.equal(fs.existsSync(path.join(dir, '.git')), false)
+  },
+  async reset(t) {
+    const fs = require('node:fs'), path = require('node:path'), data = process.env.ORBIT_DATA, has = (f) => fs.existsSync(path.join(data, f))
+    await wake(t); await make(t, { role: 'API' }); await t.until('Welcome to the team.', 40000); await t.wait(800); assert.ok(has('settings.json') && has('sectors.json'), 'Orbit keeps its files')
+    await t.click('Settings'); await t.click('General'); await t.until('Reset Orbit'); await t.click('Reset everything'); await t.until('Reset everything?'); await t.wait(400)
+    const text = await t.text(); assert.match(text, /1 sector and 1 agent/); assert.match(text, /Your project folders and everything already in them/); assert.match(text, /with a backup made now/)
+    const off = () => t.js(`[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Delete and start fresh').disabled`); assert.equal(await off(), true, 'it waits for the word')
+    await t.type('Type reset', 'rese'); await t.wait(150); assert.equal(await off(), true); await t.type('Type reset', 'Reset'); await t.wait(150); assert.equal(await off(), false); await t.shot('reset')
+    await t.js(`document.querySelector('.reset .check input').click()`); await t.wait(200); assert.doesNotMatch(await t.text(), /with a backup made now/); await t.shot('reset-all'); await t.js(`document.querySelector('.reset .check input').click()`); await t.wait(150)
+    await t.click('Delete and start fresh'); const end = Date.now() + 15000; while (has('settings.json') || has('sectors.json') || has('agents')) { if (Date.now() > end) throw new Error('still there: ' + fs.readdirSync(data)); await t.wait(100) }
+    await t.wait(4000); assert.deepEqual(fs.readdirSync(data).filter((f) => !f.startsWith('Singleton') && !/Cache|^DIPS|Dictionary|Storage|State|blob|Trust|Preferences|declarative|Network|Cookies|Session/i.test(f)), [], 'nothing of Orbit comes back'); assert.ok(fs.existsSync(path.join(t.repo, 'README.md')), 'the project is untouched')
+  },
   async swarm(t) {
     await wake(t); await grow(t, 40); await t.shot('swarm'); await apart(t, 40); await t.call('saveSettings', { dock: false }); await t.wait(1800); await t.shot('swarm-wide'); await apart(t, 40); await t.call('saveSettings', { dock: true }); t.win.setContentSize(1080, 720); await t.wait(1800); await t.shot('swarm-small'); await apart(t, 40)
   },

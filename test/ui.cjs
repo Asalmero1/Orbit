@@ -6,7 +6,7 @@ if (process.env.UI_REAL !== '1') Object.assign(process.env, { ORBIT_PLAIN_PATH: 
 fs.mkdirSync(shots, { recursive: true })
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)), work = path.join(tmp, 'Shop'), repo = path.join(work, 'Storefront'), other = path.join(work, 'Backend'), at = (cwd) => (...a) => execFileSync('git', a, { cwd, encoding: 'utf8' }), g = at(repo)
 for (const d of [repo, other]) { const h = (fs.mkdirSync(d, { recursive: true }), at(d)); h('init', '-q', '-b', 'main'); h('config', 'user.name', 'Test'); h('config', 'user.email', 't@example.com'); fs.writeFileSync(path.join(d, 'README.md'), `# ${path.basename(d)}\n`); h('add', '-A'); h('commit', '-qm', 'first') }
-if (!['welcome'].includes(name)) { fs.mkdirSync(process.env.ORBIT_DATA, { recursive: true }); fs.writeFileSync(path.join(process.env.ORBIT_DATA, 'settings.json'), JSON.stringify({ settings: { direct: false, seen: name !== 'setup', ...JSON.parse(process.env.UI_SETTINGS || '{}') }, recent: [{ path: repo, name: 'Storefront' }, { path: work, name: 'Shop' }] })) }
+if (!['welcome'].includes(name)) { fs.mkdirSync(process.env.ORBIT_DATA, { recursive: true }); fs.writeFileSync(path.join(process.env.ORBIT_DATA, 'settings.json'), JSON.stringify({ settings: { direct: false, seen: name !== 'setup', ...JSON.parse(process.env.UI_SETTINGS || '{}') }, recent: [{ path: repo, name: 'Storefront' }, { path: work, name: 'Shop' }, ...(name === 'plain' ? [{ path: path.join(tmp, 'Recipes'), name: 'Recipes' }] : [])] })) }
 process.env.ORBIT_HOME = path.join(tmp, 'home')
 if (name === 'setup') process.env.ORBIT_NEWEST = JSON.stringify({ claude: '2.2.0', codex: '9.9.9' })
 const errors = []
