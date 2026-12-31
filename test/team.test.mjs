@@ -27,6 +27,48 @@ test('status of the installed tools', async () => { const s = await core.probe({
   // Every version, kinds together, under its full name.
   assert.deepEqual(s[0].models.map((m) => m.name), ['Opus 5.6', 'Opus 5.5', 'Opus 5', 'Opus 4.8', 'Opus 4.7', 'Opus 4.6', 'Fable 5.2', 'Fable 5.1', 'Fable 5', 'Sonnet 5.6', 'Sonnet 5.5', 'Sonnet 5', 'Haiku 5.5', 'Haiku 4.5']); assert.equal(s[0].models[0].id, 'claude-opus-5-6'); assert.deepEqual(s[0].models.filter((m) => m.main).map((m) => m.name), ['Opus 5.6']); assert.equal(s[0].detail, 'Signed in, Max plan') })
 
+test('organization: a leader hands work down, hears back and settles its sub-agents\' questions', async () => {
+  const { team, p, idle, settings, pulses } = await setup(); settings.org = true
+  const lead = await team.generate({ role: 'API', engine: 'claude', name: 'Lea', auto: 'edit' }), sub = await team.generate({ role: 'Tests', engine: 'claude', name: 'Sam', auto: 'edit', boss: lead.id })
+  assert.equal(sub.boss, lead.id); assert.equal(sub.folder, lead.folder); await assert.rejects(team.generate({ role: 'Web', engine: 'claude', boss: sub.id }), /sub-agent/); await assert.rejects(team.edit(lead.id, { boss: sub.id }), /sub-agent/); await assert.rejects(team.edit(sub.id, { boss: sub.id }), /itself/)
+  // Only its own sub-agents take work from a leader.
+  team.say(sub.id, 'GIVE Lea'); await idle(sub); assert.match(JSON.stringify(sub.log), /no sub-agents/)
+  team.say(lead.id, 'WRITE lead.txt\nGIVE Sam'); const t = await until(() => p().tasks.find((x) => x.agent === sub.id && x.from === lead.id)); await until(() => t.state === 'done', 15000); await idle(lead)
+  assert.equal(t.title, 'A part'); assert.ok(sub.work.some((w) => w.changed)); assert.ok(pulses.some(([a, b]) => a === lead.id && b === sub.id)); assert.ok(pulses.some(([a, b]) => a === sub.id && b === lead.id)); assert.ok(p().messages.some((m) => m.from === sub.id && m.to === lead.id && /Finished/.test(m.text)))
+  // The leader decides what is about the work. Only the rest reaches the person.
+  team.say(sub.id, 'ASK'); await idle(sub); assert.match(JSON.stringify(sub.log), /Lea decided: Blue/); assert.equal(p().asks.length, 0); assert.deepEqual([p().org.settled, p().org.reached], [1, 0])
+  team.say(sub.id, 'ASK PERSONAL'); const q = await until(() => p().asks[0]); assert.equal(q.agent, sub.id); assert.deepEqual([p().org.settled, p().org.reached], [1, 1]); team.answer(q.id, 'Red'); await idle(sub)
+  // In classic mode nothing stands between a sub-agent and the person.
+  settings.org = false; team.say(sub.id, 'ASK'); const q2 = await until(() => p().asks[0]); team.answer(q2.id, 'Red'); await idle(sub); assert.equal(p().org.settled, 1)
+  await team.remove(lead.id); assert.equal(sub.boss, undefined)
+})
+
+test('reorganize and restart: agents move between leaders, a leader takes its sub-agents along, and a restart begins the task again', async () => {
+  const { team, p, idle, settings } = await setup(); settings.org = true; const mk = (name, boss) => team.generate({ role: 'Dev', engine: 'claude', name, auto: 'edit', boss })
+  const ada = await mk('Ada'), bo = await mk('Bo'), cy = await mk('Cy', ada.id), di = await mk('Di', ada.id)
+  team.move(cy.id, bo.id); assert.equal(cy.boss, bo.id); team.move(di.id, cy.id); assert.equal(di.boss, bo.id, 'dropped on a sub-agent, it goes under that one\'s leader')
+  team.move(cy.id, ''); assert.equal(cy.boss, undefined); assert.throws(() => team.move(bo.id, di.id), /sub-agent of Bo/); assert.throws(() => team.move(bo.id, bo.id), /itself/)
+  team.move(bo.id, ada.id); assert.deepEqual([bo.boss, di.boss, cy.boss], [ada.id, ada.id, undefined]); assert.ok(p().feed.some((n) => /Bo now reports to Ada, with Di/.test(n.text)))
+  // A restart in the middle of a task: the task starts again and ends, with no conversation carried over.
+  team.say(cy.id, 'WRITE slow.txt SLOW'); await until(() => cy.state === 'working' || team.running); const before = p().tasks.length; await team.restart(cy.id); assert.match(JSON.stringify(cy.log), /clear head/)
+  await idle(cy); assert.equal(cy.state, 'idle'); assert.equal(p().tasks.length, before); assert.equal(p().tasks.findLast((x) => x.agent === cy.id).state, 'done'); assert.ok(cy.work.some((w) => w.changed))
+  ada.session = 'old'; ada.context = 40; await team.restart(ada.id); assert.deepEqual([ada.session, ada.context, ada.state], [undefined, 0, 'idle'])
+})
+
+test('a folder without version control: Orbit works in it, measures changes and leaves no Git in it', async () => {
+  const { team, p, idle } = await setup(), dir = path.join(tmp, 'plain-' + Math.random().toString(36).slice(2)), read = (f) => fs.readFileSync(path.join(dir, f), 'utf8'); fs.mkdirSync(path.join(dir, 'node_modules', 'big'), { recursive: true }); fs.writeFileSync(path.join(dir, 'notes.txt'), 'first\n'); fs.writeFileSync(path.join(dir, 'node_modules', 'big', 'x.js'), '1\n')
+  const [pid] = await team.look(dir), r = team.repo(pid); assert.equal(r.plain, true); assert.equal(r.dirty, false); assert.equal(fs.existsSync(path.join(dir, '.git')), false)
+  await assert.rejects(team.look(path.parse(dir).root), /far more than one project/)
+  const a = await team.generate({ role: 'API', engine: 'claude', name: 'Pla', auto: 'edit', folder: dir }); team.say(a.id, 'WRITE new.txt'); const q = await until(() => p().asks[0] || (a.state === 'idle' && a.changed ? {} : null)); if (q.id) team.answer(q.id, 'Allow once'); await idle(a)
+  assert.equal(a.changed, 1); assert.equal(read('notes.txt'), 'first\n'); assert.equal(fs.readFileSync(path.join(team.copy(a), 'notes.txt'), 'utf8'), 'first\n'); assert.equal(fs.existsSync(path.join(team.copy(a), 'node_modules')), false)
+  if (!fs.existsSync(path.join(dir, 'new.txt'))) assert.equal(await team.merge(a.id), 'merged'); assert.equal(read('new.txt'), 'hello\n'); await team.undo(a.id); assert.equal(fs.existsSync(path.join(dir, 'new.txt')), false); assert.equal(await team.merge(a.id), 'merged')
+  // What the person changes meanwhile reaches the next task, and nothing of Git is left in the folder.
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'second\n'); team.say(a.id, 'WRITE next.txt'); const q2 = await until(() => p().asks[0] || (a.state === 'idle' && a.changed ? {} : null)); if (q2.id) team.answer(q2.id, 'Allow once'); await idle(a)
+  assert.equal(fs.readFileSync(path.join(team.copy(a), 'notes.txt'), 'utf8'), 'second\n'); assert.deepEqual(a.work[0].change.files.map((f) => f.name), ['next.txt']); assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('.git')), [])
+  // Once the person starts Git in it, it is a Git project like any other.
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir }); for (const c of [['add', '-A'], ['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', 'first']]) execFileSync('git', c, { cwd: dir }); await team.look(dir); assert.equal(team.repo(pid).plain, undefined)
+})
+
 test('a disconnected engine starts nothing until it is connected again', async () => {
   const { team, p, idle, settings } = await setup(); const a = await team.generate({ role: 'API', engine: 'claude', name: 'Ada', auto: 'edit' }); settings.off = ['claude']
   team.say(a.id, 'WRITE new.txt'); await until(() => p().tasks[0]?.state === 'blocked'); assert.match(JSON.stringify(a.log) + a.status + p().tasks[0].wait, /disconnected/); assert.ok(!a.work.some((w) => w.changed))
@@ -161,7 +203,8 @@ test('one agent, a folder with two projects: Orbit sees both, each keeps its own
   const [back, phone] = bo.work.map((w) => w.project); await team.merge(bo.id, back); assert.ok(fs.existsSync(path.join(dir, 'Backend/api.txt'))); assert.ok(!fs.existsSync(path.join(dir, 'Phone/app.txt'))); assert.equal(bo.changed, 1)
   await team.merge(bo.id, phone); assert.ok(fs.existsSync(path.join(dir, 'Phone/app.txt'))); assert.ok(!fs.existsSync(path.join(dir, 'Phone/api.txt')))
   plain(path.join(dir, 'Web'), 'index.html'); await team.survey(); assert.equal(bo.projects.length, 3)
-  await assert.rejects(() => team.generate({ role: 'X', engine: 'claude', folder: path.join(dir, 'notes') }), /no Git project/)
+  // A folder without Git is a project too, marked as such.
+  const no = await team.generate({ role: 'X', engine: 'claude', folder: path.join(dir, 'notes') }); assert.equal(team.repo(no.project).plain, true); assert.equal(team.repo(back).plain, undefined)
 })
 test('news of a finished task crosses to another project, private news does not', async () => {
   const { team, p, idle } = await setup(), dir = path.join(tmp, 'pair'); plain(path.join(dir, 'One'), 'a'); plain(path.join(dir, 'Two'), 'b')
@@ -197,12 +240,13 @@ test('local model: tool loop, protected paths', async () => {
   await new Promise((r) => s.listen(0, '127.0.0.1', r)); const { team, idle } = await setup({}, { url: `http://127.0.0.1:${s.address().port}`, key: 'k' }); const a = await team.generate({ role: 'X', engine: 'local', auto: 'alone' }); team.say(a.id, 'go'); await idle(a); s.close()
   const said = seen.at(-1).messages.filter((m) => m.role === 'tool').map((m) => m.content); assert.match(said[1], /outside/); assert.match(said[2], /off limits/); assert.match(said[3], /two/); assert.equal(a.changed, 1); assert.equal(a.days[0].tokens, 250)
 })
-test('a full sector takes no more agents, and a plan uses the people on it', async () => {
-  const { team, p, repo } = await setup(); for (let i = 0; i < 5; i++) await team.generate({ role: 'X', engine: 'claude', auto: 'edit' }); const pid = p().projects[0].id
-  const T = (id, role) => ({ id, title: id, detail: `WRITE ${id}.txt`, project: pid, role, engine: 'claude', deps: [], review: false }); assert.match(core.planPrompt(p(), 'x', []), /room for 1 new agent\./)
-  team.startPlan({ goal: 'g', note: '', tasks: [T('a', 'Docs'), T('b', 'Tests')] }); assert.equal(p().agents.length, 6); assert.ok(p().tasks.every((t) => p().agents.some((a) => a.id === t.agent))); assert.equal(new Set(p().agents.map((a) => a.name)).size, 6)
-  await assert.rejects(team.generate({ role: 'X', engine: 'claude' }), /full/); assert.match(core.planPrompt(p(), 'x', []), /team is full/)
-  const far = path.join(tmp, 'far'); plain(far, 'a.txt'); const [other] = await team.look(far), n = p().tasks.length; assert.throws(() => team.startPlan({ goal: 'g', note: '', tasks: [T('c', 'X'), { ...T('d', 'X'), project: other }] }), /full, and nobody in it has far/); assert.equal(p().tasks.length, n)
+test('a sector takes any number of agents and says so once above twenty', async () => {
+  const { team, p } = await setup(); for (let i = 0; i < 19; i++) await team.generate({ role: 'X', engine: 'claude', auto: 'edit' }); const pid = p().projects[0].id, notes = () => p().feed.filter((n) => /more than 20 agents/.test(n.text)).length
+  const T = (id, role) => ({ id, title: id, detail: `WRITE ${id}.txt`, project: pid, role, engine: 'claude', deps: [], review: false }); assert.doesNotMatch(core.planPrompt(p(), 'x', []), /very large/)
+  await team.generate({ role: 'X', engine: 'claude' }); assert.equal(notes(), 0); assert.match(core.planPrompt(p(), 'x', []), /very large/)
+  team.startPlan({ goal: 'g', note: '', tasks: [T('a', 'Docs'), T('b', 'Tests'), T('c', 'Docs')] }); assert.equal(p().agents.length, 22); assert.equal(notes(), 1); assert.deepEqual(p().tasks.map((t) => p().agents.find((a) => a.id === t.agent).role), ['Docs', 'Tests', 'Docs'])
+  // The list of names runs out at 24; after a removal a number is never given twice.
+  for (let i = 0; i < 6; i++) await team.generate({ role: 'X', engine: 'claude' }); await team.remove(p().agents.find((a) => a.name === 'Agent 25').id); await team.generate({ role: 'X', engine: 'claude' }); assert.equal(p().agents.length, 28); assert.equal(new Set(p().agents.map((a) => a.name)).size, 28); assert.equal(notes(), 1)
 })
 const hub = async (data, old, before) => { const told = [], h = new core.Sectors(data, { settings: () => ({ notify: true }), local: () => ({ url: '', key: '' }), changed() {}, pulse: (a, b) => told.push(['pulse', a, b]), notify: (title, _b, _s, _a, sector) => told.push([sector, title]) }); await h.load(old, before); teams.push(h); return { h, told } }
 test('each sector is its own workspace', async () => {

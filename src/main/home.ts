@@ -9,7 +9,7 @@ import { readJson, writeJson } from './store'
 export interface HomeSector { id: string; name: string; config: SectorConfig; space: Space; dir: string }
 export interface HomeHost { sectors(): HomeSector[]; settings(): Record<string, unknown>; version: string }
 const PROFILE = ['id', 'name', 'role', 'about', 'engine', 'model', 'auto', 'folder', 'tint', 'capTokens', 'capUsd', 'createdAt'] as const
-export interface SavedAgent { id: string; name: string; role: string; about: string; engine: string; model: string; auto: string; folder: string; tint: string; capTokens: number; capUsd: number; createdAt: number; skills: string[] }
+export interface SavedAgent { id: string; name: string; role: string; about: string; engine: string; model: string; auto: string; folder: string; tint: string; capTokens: number; capUsd: number; createdAt: number; skills: string[]; /** The name of its leader, for a sub-agent. */ lead?: string }
 export interface SavedSector { id: string; name: string; config: Partial<SectorConfig>; agents: SavedAgent[]; memories: Memory[] }
 export interface Snap { orbit: 1; version: string; savedAt: number; settings: Record<string, unknown>; sectors: SavedSector[] }
 
@@ -41,7 +41,7 @@ export class Home {
     return { orbit: 1, version: this.host.version, savedAt: Date.now(), settings: this.host.settings(), sectors: this.host.sectors().map((s) => {
       const { mcp: _m, skills, triggers, ...config } = s.config, names = new Map(skills.map((k) => [k.id, k.name]))
       return { id: s.id, name: s.name, config: { ...config, triggers: triggers.map(({ sealed: _s, to: _t, ...t }) => t) }, memories: s.space.memories.filter((m) => !m.lesson?.fresh),
-        agents: s.space.agents.filter((a) => !a.temp).map((a) => ({ ...Object.fromEntries(PROFILE.map((k) => [k, a[k]])), skills: a.skills.map((k) => names.get(k) || '').filter(Boolean) }) as SavedAgent) }
+        agents: s.space.agents.filter((a) => !a.temp).map((a) => ({ ...Object.fromEntries(PROFILE.map((k) => [k, a[k]])), skills: a.skills.map((k) => names.get(k) || '').filter(Boolean), lead: s.space.agents.find((x) => x.id === a.boss)?.name }) as SavedAgent) }
     }) }
   }
 

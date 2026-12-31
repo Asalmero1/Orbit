@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, safeStorage, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,7 +10,7 @@ import { childEnv, run, which } from './shell'
 import { Home } from './home'
 import { Setup } from './setup'
 import { fetchModel, modelFile, transcribe, VOICE, voiceStatus } from './speech'
-import { clip, id, readJson, writeJson } from './store'
+import { clip, id, readJson, wipe, writeJson } from './store'
 
 if (process.env.ORBIT_DATA) app.setPath('userData', process.env.ORBIT_DATA)
 if (!app.requestSingleInstanceLock()) app.exit(0)
@@ -18,7 +18,7 @@ app.setName('Orbit')
 const file = path.join(app.getPath('userData'), 'settings.json'), PAGE = path.join(__dirname, 'index.html')
 const saved = readJson<{ settings?: Partial<Settings>; recent?: { path: string; name: string }[]; key?: string; home?: string }>(file, {})
 // These are the same in every sector. Each sector keeps the rest itself.
-const base = { follow: true, notify: true, speak: false, dock: true, awake: true, seen: false, localUrl: '', hasLocalKey: false, off: [] as EngineId[] }
+const base = { follow: true, notify: true, speak: false, dock: true, org: false, plain: false, awake: true, seen: false, localUrl: '', hasLocalKey: false, off: [] as EngineId[] }
 const settings = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, (saved.settings as any)?.[k] ?? v])) as typeof base
 let voice: Settings['voice'] = { tool: false, model: false }, gh = false
 let recent = saved.recent || [], sealed = saved.key || '', key = '', engines: EngineStatus[] = [], checking = false, win: BrowserWindow | null = null, timer: NodeJS.Timeout | null = null, leaving = false
@@ -27,7 +27,8 @@ let recent = saved.recent || [], sealed = saved.key || '', key = '', engines: En
 const ours = (d: string) => !fs.existsSync(d) || fs.existsSync(path.join(d, 'orbit.json')) || fs.readdirSync(d).every((f) => f === '.DS_Store')
 const firstHome = () => process.env.ORBIT_OFFSCREEN ? path.join(app.getPath('userData'), 'Orbit folder') : [path.join(app.getPath('documents'), 'Orbit'), path.join(app.getPath('home'), 'Orbit'), path.join(app.getPath('documents'), 'Orbit folder')].find(ours) || path.join(app.getPath('userData'), 'Orbit folder')
 let homeDir = typeof saved.home === 'string' && path.isAbsolute(saved.home) ? saved.home : firstHome(), homeNote = '', homeTimer: NodeJS.Timeout | null = null, backups: Snapshot['home']['backups'] = []
-const persist = () => writeJson(file, { settings, recent, key: sealed, home: homeDir })
+let gone = false
+const persist = () => { if (!gone) writeJson(file, { settings, recent, key: sealed, home: homeDir }) }
 const team = () => sectors.here.team, skills = () => sectors.here.skills
 const push = (p: Pushed) => { if (win && !win.isDestroyed()) win.webContents.send('push', p) }
 // The window gets a light copy. It asks for one agent's full log and change when it shows them.
@@ -54,6 +55,7 @@ const sectors = new Sectors(app.getPath('userData'), {
 const home = new Home(() => homeDir, { version: app.getVersion(), settings: () => ({ follow: settings.follow, notify: settings.notify, speak: settings.speak, dock: settings.dock, awake: settings.awake }), sectors: () => sectors.list.map((s) => ({ id: s.id, name: s.name, config: s.config, space: s.team.space, dir: sectors.dir(s.id) })) })
 /** Keeps the readable copy in the Orbit folder current. A folder that cannot be written is said once, not thrown. */
 function mirror() {
+  if (gone) return
   homeTimer = null; if (!sectors.list.length) return
   let note = ''; try { home.sync() } catch (e: any) { note = `Orbit could not write to its folder: ${String(e?.message || e)}` }
   const list = home.list(); if (note !== homeNote || JSON.stringify(list) !== JSON.stringify(backups)) { homeNote = note; backups = list; timer ||= setTimeout(show, 70) }
@@ -66,7 +68,7 @@ const known = (f: string) => recent.some((r) => r.path === f) || team().space.ag
 async function look(folder: string): Promise<Folder> {
   if (!fs.existsSync(folder)) { recent = recent.filter((r) => r.path !== folder); persist(); changed(); throw new Error('That folder is gone.') }
   const t = team(), ids = await t.look(folder), name = path.basename(folder); recent = [{ path: folder, name }, ...recent.filter((r) => r.path !== folder)].slice(0, 8); persist(); changed()
-  return { path: folder, name, projects: ids.map((x) => t.repo(x)).map(({ id, name, localOnly }) => ({ id, name, localOnly })) }
+  return { path: folder, name, projects: ids.map((x) => t.repo(x)).map(({ id, name, localOnly, plain }) => ({ id, name, localOnly, plain })) }
 }
 const must = (v: any) => { if (v.folder && !known(v.folder)) throw new Error('Choose the folder again.'); return v }
 
@@ -92,6 +94,16 @@ const AGENT_KEYS = ['name', 'role', 'about', 'engine', 'model', 'auto', 'tint', 
 
 const calls: Record<string, (...a: any[]) => unknown> = {
   snapshot, check,
+  /** Deletes all that Orbit keeps and starts it again as on the first day. Project folders and the engines' own sign-ins are not touched. */
+  async reset(alsoFolder?: boolean) {
+    if (leaving) return; leaving = true; setup.stop(); if (homeTimer) clearTimeout(homeTimer); homeTimer = null
+    // The folder stays unless the person said otherwise, with one last backup to come back to.
+    if (!alsoFolder) try { mirror(); home.backup(true) } catch { /* the reset goes on without it */ }
+    await sectors.shutdown().catch(() => {}); stopBridge(); await session.defaultSession.clearStorageData().catch(() => {})
+    gone = true; wipe(app.getPath('userData'), alsoFolder ? homeDir : '')
+    if (process.env.ORBIT_OFFSCREEN) return
+    app.relaunch(); app.exit(0)
+  },
   homeOpen: async () => { mirror(); const e = await shell.openPath(homeDir); if (e) throw new Error('The Orbit folder could not be opened.') },
   /** Moves the readable copy and the backups made from now on. What is in the old folder stays there. */
   async homePick() {
@@ -105,10 +117,10 @@ const calls: Record<string, (...a: any[]) => unknown> = {
   /** Opens the person's terminal with the one repair Orbit knows for a failed install. They type their own password there. */
   setupFix(id: string) { const c = setup.fix(String(id)); if (c) return terminal(app.getPath('home'), c) },
   agent: (id: string) => { const a = team().space.agents.find((x) => x.id === id); return a && { log: a.log, raw: a.raw, work: a.work } },
-  async pick() { const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'], message: 'Choose a Git project, or a folder that holds several' }); return r.canceled ? null : look(r.filePaths[0]) },
+  async pick() { const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'], message: 'Choose the folder of a project, or a folder that holds several Git projects' }); return r.canceled ? null : look(r.filePaths[0]) },
   look: (f: string) => look(must({ folder: f }).folder),
   setProject: (id: string, v: object) => sectors.setProject(id, v), wake: (b: any) => team().wake(b), sleep: () => team().sleep(), goal: (t: string) => team().goal(t), stopPlanning: () => team().stopPlanning(), dropPlan: () => team().dropPlan(), startPlan: (p: any) => team().startPlan(p),
-  generate: async (v: any) => (await team().generate(must(v))).id, edit: (id: string, v: any) => team().edit(id, must(v)), remove: (id: string) => team().remove(id), visit: (id: string) => { sectors.visit(id); show() }, addSector: async (n: string) => { const s = await sectors.add(n); show(); return s.id }, renameSector: (id: string, n: string) => sectors.rename(id, n), removeSector: (id: string) => sectors.remove(id),
+  generate: async (v: any) => (await team().generate(must(v))).id, edit: (id: string, v: any) => team().edit(id, must(v)), remove: (id: string) => team().remove(id), restart: (id: string) => team().restart(String(id)), move: (id: string, to: string) => team().move(String(id), String(to || '')), visit: (id: string) => { sectors.visit(id); show() }, addSector: async (n: string) => { const s = await sectors.add(n); show(); return s.id }, renameSector: (id: string, n: string) => sectors.rename(id, n), removeSector: (id: string) => sectors.remove(id),
   say: (id: string, t: string, project?: string, files?: string[]) => team().say(id, t, project, mine(files)), temp: (id: string, t: string, project?: string, files?: string[]) => team().temp(id, t, project, mine(files)),
   async attachPick() { const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], message: 'Choose files for the agent to look at' }); return r.canceled ? [] : r.filePaths.slice(0, 8).map((f) => offer(f)) },
   attachBytes(name: string, bytes: Uint8Array) { const b = Buffer.from(bytes); if (b.length > 25_000_000) throw new Error('That is too large to attach. Keep each file under 25 MB.'); const n = clip(String(name || 'pasted.png').replace(/[^\w.\- ]+/g, '_'), 80), f = path.join(box(), `${id()}-${n}`); fs.writeFileSync(f, b, { mode: 0o600 }); return offer(f, n) },

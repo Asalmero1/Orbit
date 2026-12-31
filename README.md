@@ -8,6 +8,18 @@ Orbit runs on your computer. There is no account, no tracking and no server of o
 
 > Version 0.6, early and experimental. Try it first on a project you can afford to experiment with.
 
+## New in 0.7.0-beta.2
+
+- **Organization mode.** A switch in the header turns a team into an organization: Orbit is the chief, your agents are leaders, and each leader can have sub-agents of its own, on any engine and model. A leader hands parts of its work to its sub-agents and hears when they finish. A sub-agent's question goes to its leader first, and only what the leader cannot decide reaches you. Every sector is a department, and the overview shows the whole company with you on top. Usage is shown in percent.
+- **Reorganize by dragging.** In organization mode, drag an agent onto a leader to put it under that leader, or onto the chief to make it a leader. It works in space, in the Plain chart and in the team list. A leader that moves takes its sub-agents along.
+- **Right-click an agent.** Open it, restart it with a clear head, move it in the organization, or delete it after a confirmation.
+- **Your own chiefs.** Click a department's Orbit to give it a name and a colour of its own. Both show in the department, in the overview and in Plain.
+- **Reset everything.** Under Settings, General. Orbit says what is deleted and what is kept, asks you to type "reset", and then starts again as on the first day. Your project folders are not touched, and the Orbit folder stays with a fresh backup unless you choose to delete it too.
+- **Any folder.** An agent can work in a folder that has no Git. Orbit says so when you choose it, keeps its own record of the folder to measure and undo changes, and writes nothing of Git into it.
+- **Space or Plain.** In organization mode, a second switch shows the same team as a calm chart of cards. The two views change into one another.
+- **As many agents as you want.** A sector is no longer limited to six. Above twenty, Orbit says that things may slow down or fail, and lets you go on.
+- **"Generate your first agent" works.** The button under Orbit did not react to the mouse.
+
 ## New in 0.7.0-beta.1
 
 - **Orbit folder.** A folder you can open (in Documents, or where you choose under Settings, General) with a readable copy of your setup: each agent and its instructions, each sector's rules, limits and memory, morning reports and the pictures agents made. Orbit keeps dated backups there and can restore one. Keys, trigger addresses and tool servers are never written to it.
@@ -63,7 +75,7 @@ Search words go to skills.sh and skills are downloaded from GitHub. Nothing abou
 
 - **Orchestrator.** Tell Orbit a goal. It proposes a plan, you edit it, and it starts the work in the right order.
 - **Projects belong to agents.** Each agent has a folder with one Git project, or several side by side. Orbit has none of its own: it knows every agent's projects, sends each task to someone who has the right one, and passes news from one project to the next.
-- **Sectors are separate workspaces.** Each one has its own Orbit, up to six agents, projects, log, board, memory, schedules, skills, tool servers and limits. A new sector starts empty, with Orbit asleep. Going to another sector changes all of that at once, while the agents you left keep working. Sectors do not share anything yet, except that a project you keep local only stays so in all of them. Engines, notifications and the look of the window are the same everywhere.
+- **Sectors are separate workspaces.** Each one has its own Orbit, as many agents as you want (Orbit warns above twenty), projects, log, board, memory, schedules, skills, tool servers and limits. A new sector starts empty, with Orbit asleep. Going to another sector changes all of that at once, while the agents you left keep working. Sectors do not share anything yet, except that a project you keep local only stays so in all of them. Engines, notifications and the look of the window are the same everywhere.
 - **Agents.** Generate them with a role, an engine, a model and permissions.
 - **Switch engines at any time.** Settings, Engines shows how each one is signed in. Connect or disconnect it, switch its account, and choose the engine and model of Orbit and of every agent in one place. The models are the ones each tool offers your account, older versions included.
 - **Your engines.** Claude Code and Codex through the command line tools you already have, any local model with an OpenAI-compatible address (Ollama, LM Studio, vLLM), or your own command.

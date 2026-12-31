@@ -246,3 +246,12 @@ test('the Orbit folder: a readable copy without secrets, dated backups, and a re
   assert.ok(far.some((n) => /Zed was not brought back: its folder is not on this computer/.test(n)) && far.some((n) => /Cmd runs a command of its own/.test(n)), far.join(' | '))
   void two
 })
+
+test('reset: wipes what Orbit keeps, and the Orbit folder only when it is really its own', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-wipe-')), data = path.join(d, 'data'), home = path.join(d, 'Orbit'), mine = path.join(d, 'Project'), plain = path.join(d, 'Plain'), put = (f, t = '{}') => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t) }
+  for (const f of ['settings.json', 'sectors.json', 'agents/a1/p1/copy/file.txt', 'sectors/s2/space.json', 'SingletonLock']) put(path.join(data, f))
+  put(path.join(home, 'orbit.json')); put(path.join(home, 'backups/one.json')); put(path.join(mine, 'orbit.json')); put(path.join(mine, '.git/HEAD')); put(path.join(plain, 'notes.txt'))
+  core.wipe(data); assert.deepEqual(fs.readdirSync(data), ['SingletonLock']); assert.ok(fs.existsSync(path.join(home, 'backups/one.json')), 'the Orbit folder stays unless asked')
+  core.wipe(data, mine); core.wipe(data, plain); assert.ok(fs.existsSync(path.join(mine, '.git/HEAD')), 'a project is never deleted'); assert.ok(fs.existsSync(path.join(plain, 'notes.txt')), 'nor a folder that is not Orbit\'s')
+  core.wipe(data, home); assert.ok(!fs.existsSync(home)); core.wipe(path.join(d, 'nothing')); fs.rmSync(d, { recursive: true, force: true })
+})
