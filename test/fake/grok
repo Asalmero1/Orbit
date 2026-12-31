@@ -1,0 +1,12 @@
+#!/usr/bin/env node
+// Imitates Grok's command line agent: the task after -p, one JSON event per line, the session at the end.
+const fs = require('node:fs'), a = process.argv.slice(2), arg = (k) => (a.includes(k) ? a[a.indexOf(k) + 1] : '')
+if (a[0] === '--version') { console.log('grok 2.0.3'); process.exit(0) }
+if (a[0] === 'models') { console.log('Available models:\n  grok-4.6   default\n  grok-4.5\n'); process.exit(0) }
+const out = (m) => console.log(JSON.stringify(m)), task = arg('-p').split('\n---\n').pop(), mode = arg('--permission-mode')
+if (arg('--output-format') !== 'streaming-json' || !arg('--cwd')) { out({ type: 'error', message: 'unexpected arguments' }); process.exit(1) }
+if (task.includes('NOAUTH')) { out({ type: 'error', message: "Couldn't start session: not signed in" }); process.exit(1) }
+out({ type: 'thought', data: 'Looking' })
+for (const m of task.matchAll(/WRITE (\S+)/g)) { out({ type: 'tool_call', toolCallId: 'c' + m[1], title: 'Write', kind: 'edit', status: 'in_progress', toolName: 'write_file', rawInput: { path: m[1] } }); const ok = mode !== 'default' && mode !== 'plan'; if (ok) fs.writeFileSync(m[1], 'hello\n'); out({ type: 'tool_call_update', toolCallId: 'c' + m[1], status: ok ? 'completed' : 'failed', rawOutput: { ok } }) }
+out({ type: 'text', data: arg('-r') ? 'Again ' : 'Done ' }); out({ type: 'text', data: `in ${mode}.` })
+out({ type: 'end', stopReason: 'end_turn', sessionId: arg('-r') || 'grok-1', usage: { input_tokens: 200, output_tokens: 50, cache_read_input_tokens: 0 }, num_turns: 1, modelUsage: { 'grok-4.6': { costUSD: 0.02 } } })

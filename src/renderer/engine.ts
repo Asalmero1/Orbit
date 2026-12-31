@@ -183,17 +183,20 @@ const SF = `#version 300 es
 precision highp float; in vec2 q; in vec3 c; in float hot; uniform float uAlpha,uGlow; out vec4 o;
 void main(){ float d=dot(q,q); if(d>1.)discard; float g=exp(-d*4.5)-.011; o=vec4((c*g+hot*(vec3(1.)*.9+c*.2)*exp(-d*26.)*3.)*(1.+uGlow*.5)*uAlpha,0.); }`;
 const RV = `#version 300 es
-in vec2 a; uniform vec2 uRes,uP,uQ; uniform float uT,uGrow,uSag,uW,uK,uZ; out float t; out float s; out float ph; flat out int id;
+in vec2 a; uniform vec2 uRes,uP,uQ; uniform float uT,uGrow,uSag,uW,uK,uZ,uArc; uniform vec4 uGo; out float t; out float s; out float ph; flat out int id;
 void main(){ id=gl_InstanceID; float f=float(id)-3.; t=a.x*uGrow; s=a.y; vec2 d=uQ-uP,n=normalize(vec2(-d.y,d.x)); ph=t*7.2-uT*.7;
-  float w=uW*(.35+.65*sin(3.1416*t)); vec2 c=uP+d*t+n*uSag*sin(t*6.2832); 
+  float w=uW*(.35+.65*sin(3.1416*t)); vec4 e=(vec4(t)-uGo)*15.; w*=1.+1.1*dot(exp(-e*e),vec4(1.)); vec2 c=uP+d*t+n*(uSag*sin(t*6.2832)+uArc*sin(t*3.1416));
   if(id<7) c+=n*(f/3.)*w*cos(ph)+n*s*(1.6+1.6*abs(sin(ph)))*uZ; else c+=n*s*w*cos(ph);
   vec2 p=c/uRes*2.-1.; gl_Position=vec4(p.x,-p.y,0.,1.); }`;
 const RF = `#version 300 es
-precision highp float; in float t; in float s; in float ph; flat in int id; uniform float uT,uHot,uGrow,uK,uSoft; uniform vec3 uTint; out vec4 o; ${PAL}
-void main(){ float f=sin(ph)*.5+.5, end=smoothstep(0.,.1,t)*smoothstep(1.,.9,t)*step(.01,uGrow); vec3 c;
-  if(id==7){ c=(uTint*.16+vec3(.01,.03,.08))*(.25+f)*(1.+uHot); o=vec4(c*end*.8,.12*end)*uSoft; return; }
+precision highp float; in float t; in float s; in float ph; flat in int id; uniform float uT,uHot,uGrow,uK,uSoft; uniform vec3 uTint,uTo; uniform vec4 uGo,uWay; out vec4 o; ${PAL}
+void main(){ float f=sin(ph)*.5+.5, end=smoothstep(0.,.1,t)*smoothstep(1.,.9,t)*step(.01,uGrow); vec3 c, tn=mix(uTint,uTo,t);
+  // What is being sent: a bright head with a tail behind it. uGo is where each one is, uWay which way it flies.
+  vec4 b=(uGo-vec4(t))*uWay; float tail=dot(smoothstep(-.03,.015,b)*exp(-max(b,0.)*11.),vec4(1.)), head=dot(exp(-b*b*900.),vec4(1.));
+  if(id==7){ c=(tn*.16+vec3(.01,.03,.08))*(.25+f)*(1.+uHot)+(tn*.9+vec3(.03,.1,.2))*tail*.5; o=vec4(c*end*.8,.12*end)*uSoft; return; }
   float g=exp(-s*s*4.5),i=float(id); c=vec3(.05,.2,.7)*(.35+.5*f)*(abs(i-3.)>2.5?1.6:.7);
   float z=fract(t*1.3-uT*(.2+.05*mod(i*3.,4.))+i*.37+uK*.21), pu=exp(-(1.-z)*13.)*1.6+exp(-(1.-z)*70.)*5.; c+=PAL[(id+int(uK)*2)%6]*pu*(1.+uHot*.6);
+  c+=(tn*1.5+PAL[id%6]*.5)*tail*1.5+(tn+vec3(.75,.9,1.))*head*5.;
   o=vec4(c*g*end*(.7+.5*uHot)*uSoft,0.); }`;
 const PV = `#version 300 es
 in vec3 a; uniform vec2 uRes,uM,uC; uniform float uT,uD; out float v; flat out int c;
@@ -259,7 +262,7 @@ export const GATHER = 1.7, FLY = 1.5, FORM = 1.7, BORN = GATHER + FLY + FORM + 1
 const CHARGE = { thinking: 2.3, working: 3.8 };
 export class Engine {
   constructor(canvas) {
-    this.cv = canvas; this.chars = []; this.ptr = { x: 0, y: 0, on: false }; this.t = 0; this.scale = 1; this.follow = true; this.seen = 0; this.nodes = []; this.lit = 1; this.cam = { x: 0, y: 0, z: 1, ox: 0, oy: 0, vx: 0, vy: 0, vz: 0, vox: 0, voy: 0, tx: 0, ty: 0, tz: 1, tox: 0, toy: 0 };
+    this.cv = canvas; this.chars = []; this.ptr = { x: 0, y: 0, on: false }; this.t = 0; this.scale = 1; this.follow = true; this.seen = 0; this.nodes = []; this.links = []; this.sent = []; this.lit = 1; this.cam = { x: 0, y: 0, z: 1, ox: 0, oy: 0, vx: 0, vy: 0, vz: 0, vox: 0, voy: 0, tx: 0, ty: 0, tz: 1, tox: 0, toy: 0 };
     const gl = this.gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
     if (!gl) return;
     this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
@@ -353,7 +356,28 @@ export class Engine {
       }
     }
   }
+  /** Something goes from one to the other along the ribbon between them. 'orbit' is the core. */
+  send(a, b) {
+    const same = this.sent.filter((f) => f.a === a && f.b === b); if (same.length > 3) return;
+    this.sent.push({ a, b, t: Math.min(0, ...same.map((f) => f.t - 0.3)), age: 0 });
+  }
+  who(id) { return id === 'orbit' ? this.chars[0] : this.chars.find((c) => c.id === id && !c.gone); }
+  flights(dt, still) {
+    if (still) { this.sent = []; for (const l of this.links) l.g = l.on ? 1 : 0; }
+    for (const f of this.sent) {
+      const a = this.who(f.a), b = this.who(f.b), was = f.t; f.age += dt;
+      // It waits for someone who is still being born.
+      if (!a || !b || a.bn !== null || b.bn !== null || a.wk !== null || b.grow < 0.9) { if (f.age > 20) f.t = 9; continue; }
+      f.t += dt / 1.5;
+      if (was <= 0 && f.t > 0) { a.vp += 3.5; a.burst = Math.max(a.burst, 0.45); }
+      if (was < 0.94 && f.t >= 0.94 && f.t < 2) { b.vp += 5; b.burst = 0.8; }
+    }
+    this.sent = this.sent.filter((f) => f.t < 1.12);
+    for (const l of this.links) l.g += ((l.on ? 1 : 0) - l.g) * (still ? 1 : 1 - Math.exp(-dt * 2.6));
+    this.links = this.links.filter((l) => l.on || l.g > 0.01);
+  }
   step(dt, still) {
+    this.flights(dt, still);
     this.t += still ? 0 : dt;
     const main = this.chars[0], K = this.cam, far = Math.min(1, Math.hypot(K.tx - K.x, K.ty - K.y) / 1100);
     if (still) this.chars.forEach((c) => this.settle(c));
@@ -390,10 +414,21 @@ export class Engine {
     const use = (p) => { gl.useProgram(p.p); gl.uniform2f(p.u('uRes'), this.w, this.h); gl.uniform1f(p.u('uT'), this.t); };
     use(this.pp); gl.uniform1f(this.pp.u('uD'), this.d); const px0 = this.follow && this.ptr.on ? [this.ptr.x / this.w - 0.5, this.ptr.y / this.h - 0.5] : [0, 0], par = this.par = this.par || [0, 0]; par[0] += (px0[0] - par[0]) * 0.08; par[1] += (px0[1] - par[1]) * 0.08; gl.uniform2f(this.pp.u('uM'), par[0], par[1]); gl.uniform2f(this.pp.u('uC'), K.x * 0.00042, K.y * 0.00042); gl.uniform1f(this.pp.u('uLife'), this.lit); gl.bindVertexArray(this.dust.o); gl.drawArrays(gl.POINTS, 0, this.dust.c);
     use(this.pr); gl.bindVertexArray(this.strip.o);
-    const wide = Math.min(1.1, K.z * 1.15), rib = (ax, ay, bx, by, grow, k, tint, hot, w, soft) => { if (grow < 0.02 || Math.max(ax, bx) < -40 || Math.min(ax, bx) > this.w + 40 || Math.max(ay, by) < -40 || Math.min(ay, by) > this.h + 40) return; const p = this.pr; gl.uniform2f(p.u('uP'), ax, ay); gl.uniform2f(p.u('uQ'), bx, by); gl.uniform1f(p.u('uGrow'), grow); gl.uniform1f(p.u('uK'), k); gl.uniform1f(p.u('uSag'), (k % 2 ? -1 : 1) * Math.min(26, this.w * 0.03) * wide * w); gl.uniform1f(p.u('uW'), Math.min(17, this.w * 0.022) * wide * w); gl.uniform1f(p.u('uZ'), Math.max(0.45, Math.min(1, wide))); gl.uniform1f(p.u('uHot'), hot); gl.uniform1f(p.u('uSoft'), soft); gl.uniform3fv(p.u('uTint'), tint); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, this.strip.c, 8); };
+    // Where the things on their way from a to b, or back, are now.
+    const way = (a, b) => { const go = [-9, -9, -9, -9], dir = [1, 1, 1, 1]; let i = 0; for (const f of this.sent) { const on = f.a === a && f.b === b, back = f.a === b && f.b === a; if ((!on && !back) || f.t <= 0 || i > 3) continue; const u = f.t < 1 ? f.t * f.t * (3 - 2 * f.t) : 1 + (f.t - 1) * 2; go[i] = on ? 0.08 + 0.86 * u : 0.92 - 0.86 * u; dir[i++] = on ? 1 : -1; } return [go, dir, i]; };
+    const wide = Math.min(1.1, K.z * 1.15), rib = (ax, ay, bx, by, grow, k, tint, hot, w, soft, arc = 0, to = tint, go = null) => { if (grow < 0.02 || Math.max(ax, bx) < -40 || Math.min(ax, bx) > this.w + 40 || Math.max(ay, by) < -40 || Math.min(ay, by) > this.h + 40) return; const p = this.pr; gl.uniform2f(p.u('uP'), ax, ay); gl.uniform2f(p.u('uQ'), bx, by); gl.uniform1f(p.u('uGrow'), grow); gl.uniform1f(p.u('uK'), k); gl.uniform1f(p.u('uSag'), (k % 2 ? -1 : 1) * Math.min(26, this.w * 0.03) * wide * w); gl.uniform1f(p.u('uW'), Math.min(17, this.w * 0.022) * wide * w); gl.uniform1f(p.u('uZ'), Math.max(0.45, Math.min(1, wide))); gl.uniform1f(p.u('uHot'), hot); gl.uniform1f(p.u('uSoft'), soft); gl.uniform3fv(p.u('uTint'), tint); gl.uniform3fv(p.u('uTo'), to); gl.uniform1f(p.u('uArc'), arc); gl.uniform4fv(p.u('uGo'), go ? go[0] : [-9, -9, -9, -9]); gl.uniform4fv(p.u('uWay'), go ? go[1] : [1, 1, 1, 1]); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, this.strip.c, 8); };
     const lk = Math.min(1, Math.max(0, (0.72 - K.z) / 0.16));
-    this.nodes.forEach((n, i) => { if (i && this.nodes[n.up || 0]) { const m = this.nodes[n.up || 0]; rib(m.X, m.Y, n.X, n.Y, n.g * main.life, i, rgb('#2f80ff'), 0, 0.7 + 0.8 * lk, 0.22 + 0.78 * lk); } });
-    this.chars.slice(1).forEach((c, i) => { if (c.node || c.s < 2) return; const n = this.nodes[c.sec] || main; rib(n.X, n.Y, c.X, c.Y, c.grow, i, rgb(c.tint), c.hot || c.sel ? 1 : 0, 1, 1); });
+    // In an organization everything flows down from the person: to each chief, to its leaders, to their sub-agents.
+    const you = this.chars.find((c) => c.you && !c.gone && c.s > 1); if (you) { const go = way('you', 'orbit'); this.nodes.forEach((n, i) => rib(you.X, you.Y, n.X, n.Y, n.g * main.life * you.grow, i + 3, rgb('#ffb23f'), 1, 1.2, 1, 0, rgb('#4f9bff'), go)); }
+    this.nodes.forEach((n, i) => { if (i && !you && this.nodes[n.up || 0]) { const m = this.nodes[n.up || 0]; rib(m.X, m.Y, n.X, n.Y, n.g * main.life, i, rgb('#2f80ff'), 0, 0.7 + 0.8 * lk, 0.22 + 0.78 * lk); } });
+    this.chars.slice(1).forEach((c, i) => { if (c.node || c.you || c.chief || c.s < 2) return; const up = c.boss && this.who(c.boss), n = (up && up.s > 2 ? up : null) || this.nodes[c.sec] || main; const go = way(up ? c.boss : 'orbit', c.id); rib(n.X, n.Y, c.X, c.Y, c.grow, i, rgb(c.tint), c.hot || c.sel || go[2] ? 1 : 0, up ? 0.6 : 1, 1, 0, rgb(c.tint), go); });
+    // Teammates: the link bends around the core and takes the colour of whoever is near.
+    this.links.forEach((l, i) => {
+      const a = this.who(l.a), b = this.who(l.b); if (!a || !b || a.s < 2 || b.s < 2 || l.g < 0.02) return;
+      const dx = b.X - a.X, dy = b.Y - a.Y, d = Math.hypot(dx, dy) || 1, nx = -dy / d, ny = dx / d, side = ((a.X + b.X) / 2 - main.X) * nx + ((a.Y + b.Y) / 2 - main.Y) * ny, out = side < 0 ? -1 : 1;
+      const need = Math.max(0, main.S * 0.56 - Math.abs(side)), arc = out * (Math.abs(dx) > Math.abs(dy) ? Math.max(d * 0.09, need) : Math.max(d * 0.38, 78 * K.z)) * (0.55 + 0.45 * l.g), go = way(l.a, l.b);
+      rib(a.X, a.Y, b.X, b.Y, Math.min(a.grow, b.grow), i + 2, rgb(a.tint), go[2] ? 1 : 0.25, 0.72, l.g * (go[2] ? 1 : 0.8) * (this.org ? 1 : Math.min(1, Math.max(0, (K.z - 0.4) / 0.2))), arc, rgb(b.tint), go);
+    });
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     for (const c of [...this.chars.slice(1), main]) {
       if (c.S < 4 || c.X < -c.S * 1.4 || c.X > this.w + c.S * 1.4 || c.Y < -c.S * 1.4 || c.Y > this.h + c.S * 1.4) continue; const f = c.f, x = c.fx, F0 = (n) => x[n] || 0, t = this.t + c.seed, r = c.S / 2, happy = c.mood === 'happy', px = 5.2 / (c.S * this.d);

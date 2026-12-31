@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+// Imitates Cursor's command line agent in print mode.
+const fs = require('node:fs'), a = process.argv.slice(2), arg = (k) => (a.includes(k) ? a[a.indexOf(k) + 1] : '')
+if (a[0] === '--version') { console.log('2026.12.23'); process.exit(0) }
+if (a[0] === 'status') { console.log(process.env.FAKE_CURSOR_OUT ? 'Not logged in' : '✓ Logged in as someone'); process.exit(0) }
+if (a[0] === 'models') { console.log('Available models\n\nauto - Auto\ngpt-5.5 - GPT\nsonnet-5.6-thinking - Sonnet\n\nTip: use --model'); process.exit(0) }
+const out = (m) => console.log(JSON.stringify({ ...m, session_id: arg('--resume') || 'cur-1' })), task = arg('-p').split('\n---\n').pop(), force = a.includes('--force')
+if (arg('--output-format') !== 'stream-json' || !a.includes('--trust')) { console.error('unexpected arguments'); process.exit(1) }
+if (task.includes('NOAUTH')) { console.error('Authentication required. Run agent login.'); process.exit(1) }
+out({ type: 'system', subtype: 'init', cwd: process.cwd(), model: 'Auto', permissionMode: 'default' })
+for (const m of task.matchAll(/WRITE (\S+)/g)) { out({ type: 'tool_call', subtype: 'started', call_id: 'k' + m[1], tool_call: { writeToolCall: { args: { path: m[1] } } } }); if (force) fs.writeFileSync(m[1], 'hello\n'); out({ type: 'tool_call', subtype: 'completed', call_id: 'k' + m[1], tool_call: { writeToolCall: { args: { path: m[1] }, result: force ? { success: { path: m[1] } } : { rejected: { reason: 'needs --force' } } } } }) }
+const said = `${arg('--resume') ? 'Again' : 'Done'}${force ? ' with force' : ', proposed only'}.`
+out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: said }] } })
+out({ type: 'result', subtype: 'success', is_error: false, duration_ms: 5, result: said })

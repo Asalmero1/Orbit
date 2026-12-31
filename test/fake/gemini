@@ -1,0 +1,12 @@
+#!/usr/bin/env node
+// Imitates Gemini CLI in headless mode: the task on standard input, one JSON event per line.
+const fs = require('node:fs'), a = process.argv.slice(2), arg = (k) => (a.includes(k) ? a[a.indexOf(k) + 1] : '')
+if (a[0] === '--version') { console.log('0.9.1'); process.exit(0) }
+const out = (m) => console.log(JSON.stringify({ timestamp: new Date().toISOString(), ...m })), text = fs.readFileSync(0, 'utf8'), mode = arg('--approval-mode'), task = text.split('\n---\n').pop()
+if (arg('-o') !== 'stream-json' || !arg('-p')) { console.error('unexpected arguments'); process.exit(42) }
+if (task.includes('NOAUTH')) { console.error('Please set an Auth method in your settings or sign in.'); process.exit(41) }
+out({ type: 'init', session_id: arg('-r') || 'gem-1', model: arg('-m') || 'auto' }); console.log('Loaded cached credentials.')
+for (const m of task.matchAll(/WRITE (\S+)/g)) { out({ type: 'tool_use', tool_name: 'write_file', tool_id: 't' + m[1], parameters: { file_path: m[1] } }); const ok = mode === 'auto_edit' || mode === 'yolo'; if (ok) fs.writeFileSync(m[1], 'hello\n'); out({ type: 'tool_result', tool_id: 't' + m[1], status: ok ? 'success' : 'error', ...(ok ? { output: 'written' } : { error: { type: 'denied', message: 'Denied by policy' } }) }) }
+out({ type: 'message', role: 'user', content: task }); out({ type: 'message', role: 'assistant', content: arg('-r') ? 'Again ' : 'Done ', delta: true }); out({ type: 'message', role: 'assistant', content: `in ${mode}.`, delta: true })
+out({ type: 'error', severity: 'warning', message: 'A slow answer' })
+out({ type: 'result', status: 'success', stats: { total_tokens: 321, input_tokens: 300, output_tokens: 21 } })

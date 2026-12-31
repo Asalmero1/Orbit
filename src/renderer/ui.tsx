@@ -1,6 +1,6 @@
 import { options, type ComponentChildren } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
-import { ENGINE_NAMES, isBusy, PALETTE, type Agent, type Autonomy, type EngineId, type Folder, type Mood, type Snapshot, type Work } from '../shared'
+import { BLIND, ENGINE_NAMES, isBusy, PALETTE, type Agent, type Autonomy, type EngineId, type Folder, type Mood, type Snapshot, type Work } from '../shared'
 import { faceOf, ORB } from './faces'
 
 // Preact 11 leaves numbers in styles as they are, so pixels are added here once.
@@ -29,16 +29,30 @@ export function Modal({ title, close, children }: { title: string; close(): void
   return <div class="veil" onPointerDown={(e) => { if (e.target === e.currentTarget) close() }}><div ref={box} class="modal" role="dialog" aria-modal="true" aria-label={title}><h2 style={{ fontSize: 22 }}>{title}</h2>{children}</div></div>
 }
 
-export const AUTOS: [Autonomy, string][] = [['ask', 'Ask first'], ['edit', 'Edit freely'], ['alone', 'Work alone']]
-export function autoNote(auto: Autonomy, engine: EngineId) {
+export const AUTOS: [Autonomy, string][] = [['ask', 'Ask first'], ['edit', 'Edit freely'], ['alone', 'Work alone'], ['bypass', 'Bypass']]
+export const BYPASS = 'Agents then run commands, install packages, go online and delete files without asking you. Orbit cannot check every step beforehand, and a wrong command can do harm outside the project too. You take the responsibility.\n\nPushing and publishing stay refused. Orbit still asks before a step that runs as administrator, reaches your keys, runs a program straight from the internet, or visibly deletes or writes outside the project.'
+export function autoNote(auto: Autonomy, engine: EngineId, direct = false) {
   if (engine === 'custom') return 'Orbit cannot see or approve the single steps of a custom command. It still works in its own copy.'
-  if (auto === 'ask') return 'It asks before it changes a file or runs anything that is not read-only.'
-  if (auto === 'edit') return engine === 'codex' ? 'It changes its own copy freely. Commands run in the Codex sandbox and ask before leaving it.' : 'It changes its own copy freely and asks before it runs commands.'
+  if (BLIND.includes(engine)) return `${ENGINE_NAMES[engine]} cannot ask Orbit before a step. ${auto === 'alone' || auto === 'bypass' ? 'With this permission it runs commands and changes files in its own copy without asking.' : engine === 'cursor' ? 'With this permission it only proposes changes. Choose Work alone to let it write.' : auto === 'edit' ? 'With this permission it changes files in its own copy and skips commands.' : 'With this permission it only reads and skips what would need a yes.'}`
+  if (auto === 'bypass') return 'It works without interruptions, under your responsibility. Only pushing is refused, and only a few steps that could harm this computer still ask.'
+  if (auto === 'ask' && direct) return 'It changes files freely and asks before any step your regular permissions do not cover.'
+  if (auto === 'ask') return 'It asks before it changes a file and before any step your regular permissions do not cover.'
+  if (auto === 'edit') return engine === 'codex' ? 'It changes its own copy freely. Commands run in the Codex sandbox and ask before leaving it.' : 'It changes its own copy freely and asks before commands your regular permissions do not cover.'
   return 'It works without asking, except for steps that look risky: deleting, going online or leaving its copy.'
 }
-export const modelList = (s: Snapshot, e: EngineId): [string, string][] => { const m = s.engines.find((x) => x.id === e)?.models || []; const nice = (x: string) => (e === 'claude' ? x[0].toUpperCase() + x.slice(1) : x); return [...(e === 'local' ? [] : [['', 'Default'] as [string, string]]), ...m.slice(0, 10).map((x): [string, string] => [x, nice(x)])] }
-export const usable = (s: Snapshot, plan = false, localOnly = false) => (Object.keys(ENGINE_NAMES) as EngineId[]).filter((e) => (!plan || e !== 'custom') && (!localOnly || e === 'local')).map((e): [EngineId, string] => [e, ENGINE_NAMES[e]])
-export const ready = (s: Snapshot, e: EngineId) => { const x = s.engines.find((y) => y.id === e); return e === 'custom' || !!(x?.installed && x.signedIn && (e !== 'local' || x.models.length)) }
+/** Every model the engine offers. One that was chosen earlier and is not offered now stays visible. */
+export function modelList(s: Snapshot, e: EngineId, now = ''): [string, string][] {
+  const m = s.engines.find((x) => x.id === e)?.models || [], main = m.find((x) => x.main), list = m.map((x): [string, string] => [x.id, x.name])
+  if (now && !list.some(([x]) => x === now)) list.push([now, now])
+  return e === 'local' ? list : [['', main ? `Default (${main.name})` : 'Default'], ...list]
+}
+/** Agents from before could be set to "opus", which means the newest one. */
+export const modelOf = (s: Snapshot, e: EngineId, model: string) => { if (!model) return e === 'local' ? s.settings.localModel : ''; const m = s.engines.find((x) => x.id === e)?.models || []; return (e === 'claude' && /^[a-z]+$/.test(model) && m.find((x) => x.name.toLowerCase().split(' ')[0] === model)?.id) || model }
+export const Models = ({ s, engine, value, pick }: { s: Snapshot; engine: EngineId; value: string; pick(v: string): void }) => { const now = modelOf(s, engine, value); return <Seg label="Model" list={modelList(s, engine, now)} value={now} pick={pick} /> }
+/** What keeps an engine from working, or how it is signed in. */
+export const stateOf = (s: Snapshot, e: EngineId) => (s.settings.off.includes(e) ? 'Disconnected' : s.engines.find((x) => x.id === e)?.detail || 'Not ready')
+export const usable = (s: Snapshot, plan = false, localOnly = false) => (Object.keys(ENGINE_NAMES) as EngineId[]).filter((e) => (!plan || !BLIND.includes(e)) && (!localOnly || e === 'local')).map((e): [EngineId, string] => [e, ENGINE_NAMES[e]])
+export const ready = (s: Snapshot, e: EngineId) => { const x = s.engines.find((y) => y.id === e); return !s.settings.off.includes(e) && (e === 'custom' || !!(x?.installed && (x.signedIn || (e === 'gemini' && x.signedIn === null)) && (e !== 'local' || x.models.length))) }
 export const num = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 export const money = (a: Agent, usd: number) => (a.engine === 'local' ? 'Free' : a.engine === 'claude' ? `$${usd.toFixed(2)}` : 'Not reported')
 export const clock = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
@@ -59,6 +73,6 @@ export const ProjectPick = ({ s, a, value, pick }: { s: Snapshot; a?: Agent; val
 /** Chooses the folder an agent works from. */
 export function FolderPick({ s, act, value, pick }: Pick<Ctx, 's' | 'act'> & { value: Folder | null; pick(v: Folder): void }) {
   const take = async (n: string, ...a: unknown[]) => { const v = await act(n, ...a); if (v) pick(v) }
-  return <><span class="label">Project folder</span>{value ? <div class="row" style={{ gap: 10 }}><div class="grow"><b class="cut">{value.name}</b><div class="dim small">{value.projects.length > 1 ? `${value.projects.length} projects: ${value.projects.map((x) => x.name).join(', ')}` : 'One project'}</div></div><Btn onClick={() => take('pick')}>Change</Btn></div>
-    : <><div class="seg" role="group" aria-label="Project folder">{s.recent.slice(0, 4).map((x) => <button type="button" key={x.path} title={x.path} onClick={() => take('look', x.path)}>{x.name}</button>)}<button type="button" onClick={() => take('pick')}>Choose a folder…</button></div><p class="dim small" style={{ marginTop: 8 }}>One Git project, or a folder that holds several.</p></>}</>
+  return <><span class="label">Project folder</span>{value ? <><div class="row" style={{ gap: 10 }}><div class="grow"><b class="cut">{value.name}</b><div class="dim small">{value.projects.length > 1 ? `${value.projects.length} projects: ${value.projects.map((x) => x.name).join(', ')}` : 'One project'}</div></div><Btn onClick={() => take('pick')}>Change</Btn></div>{value.projects.some((x) => x.plain) && <ul class="cautions" aria-label="About this folder" style={{ marginTop: 10 }}><li>{value.name} has no Git or other version control. Orbit works in it all the same, but the folder keeps no history: you cannot go back to an older version of a file unless you keep your own backups.</li></ul>}</>
+    : <><div class="seg" role="group" aria-label="Project folder">{s.recent.slice(0, 4).map((x) => <button type="button" key={x.path} title={x.path} onClick={() => take('look', x.path)}>{x.name}</button>)}<button type="button" onClick={() => take('pick')}>Choose a folder…</button></div><p class="dim small" style={{ marginTop: 8 }}>Any folder works. A Git project, or a folder that holds several, also keeps the history of every change.</p></>}</>
 }
