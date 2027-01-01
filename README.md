@@ -4,9 +4,18 @@ A living desktop home for your coding agents. Orbit, the orchestrator, sleeps un
 
 ![Orbit with its team](docs/orbit.jpg)
 
-Orbit runs on your computer. There is no account, no tracking and no server of ours.
+Orbit runs on your computer. There is no account, no tracking and no server of ours and please feel free to open your own issues and request fixes, changes or suggestions.
 
-> Version 0.6, early and experimental. Try it first on a project you can afford to experiment with.
+> Version 0.7.0-beta.2, a beta: early and experimental. Try it first on a project you can afford to experiment with.
+
+## Download
+
+Get the newest build for macOS from the [releases page](https://github.com/Asalmero1/Orbit/releases). Each release has two files, and both install the same app:
+
+- **`.dmg`**: open it and drag Orbit to Applications.
+- **`.pkg`**: open it and follow the installer.
+
+The builds are signed and notarized by Apple, so they open without a warning. Beta versions are listed as pre-releases.
 
 ## New in 0.7.0-beta.3
 
@@ -82,9 +91,10 @@ Search words go to skills.sh and skills are downloaded from GitHub. Nothing abou
 ## What it does
 
 - **Orchestrator.** Tell Orbit a goal. It proposes a plan, you edit it, and it starts the work in the right order.
-- **Projects belong to agents.** Each agent has a folder with one Git project, or several side by side. Orbit has none of its own: it knows every agent's projects, sends each task to someone who has the right one, and passes news from one project to the next.
+- **Projects belong to agents.** Each agent has a folder with one Git project, or several side by side. A folder without Git works too, with a warning. Orbit has none of its own: it knows every agent's projects, sends each task to someone who has the right one, and passes news from one project to the next.
 - **Sectors are separate workspaces.** Each one has its own Orbit, as many agents as you want (Orbit warns above twenty), projects, log, board, memory, schedules, skills, tool servers and limits. A new sector starts empty, with Orbit asleep. Going to another sector changes all of that at once, while the agents you left keep working. Sectors do not share anything yet, except that a project you keep local only stays so in all of them. Engines, notifications and the look of the window are the same everywhere.
-- **Agents.** Generate them with a role, an engine, a model and permissions.
+- **Agents.** Generate them with a role, an engine, a model and permissions. Right-click one to open it, restart it or delete it.
+- **Classic or Organization.** In Classic, Orbit leads a flat team. In Organization, Orbit is the chief, agents are leaders, and each leader can have sub-agents; drag an agent to change who it reports to. Space and Plain are two views of the same team.
 - **Switch engines at any time.** Settings, Engines shows how each one is signed in. Connect or disconnect it, switch its account, and choose the engine and model of Orbit and of every agent in one place. The models are the ones each tool offers your account, older versions included.
 - **Your engines.** Claude Code and Codex through the command line tools you already have, any local model with an OpenAI-compatible address (Ollama, LM Studio, vLLM), or your own command.
 - **Your folder stays yours.** Each agent works in its own copy of each project, without remotes, starting from your folder as it is now, uncommitted work included. Only finished changes reach your folder, or only those you apply if you turn that off. Orbit never commits, pushes or adds branches in your project: the change arrives as ordinary uncommitted edits, and the commit is yours to make.
@@ -109,13 +119,17 @@ npm install
 npm start
 ```
 
-`npm run package` builds the macOS app for both chips in `out/`. The builds are not notarized by Apple. After copying one to your Mac, sign it for that Mac:
+To use Orbit without building it, see [Download](#download).
+
+`npm run package` builds the macOS app for both chips in `out/`. These builds are not signed or notarized. After copying one to your Mac, sign it for that Mac:
 
 ```bash
 codesign --force --deep --sign - /Applications/Orbit.app
 ```
 
 If macOS still refuses to open it, allow it in System Settings, Privacy & Security.
+
+`npm run release:mac` makes the signed and notarized `.dmg` and `.pkg` of a release. It needs your own Apple Developer ID certificates and a notary profile, given in `ORBIT_SIGN_ID`, `ORBIT_INSTALLER_ID` and `ORBIT_NOTARY_PROFILE`.
 
 ## Engines
 
