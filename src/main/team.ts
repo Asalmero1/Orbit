@@ -2,13 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
-import { BLIND, ENGINE_NAMES, isBusy, PALETTE, PERMITS, MANY_AGENTS, MANY_NOTE, PERIODS, today, tokensUsed, type Agent, type EventId, type Night, type Outside, type Proof, type Report, type ReportTask, type Trigger, type AgentProfile, type Ask, type Autonomy, type Brain, type Change, type EngineId, type LogEntry, type PermitId, type Plan, type PlanTask, type Repo, type Schedule, type Settings, type Space, type Task, type Work, type Memory } from '../shared'
+import { cannotRead, BLIND, ENGINE_NAMES, isBusy, PALETTE, PERMITS, MANY_AGENTS, MANY_NOTE, PERIODS, today, tokensUsed, type Agent, type EventId, type Night, type Outside, type Proof, type Report, type ReportTask, type Trigger, type AgentProfile, type Ask, type Autonomy, type Brain, type Change, type EngineId, type LogEntry, type PermitId, type Plan, type PlanTask, type Repo, type Schedule, type Settings, type Space, type Task, type Work, type Memory } from '../shared'
 import { openChannel } from './bridge-host'
 import { ENGINES } from './engines'
 import type { Approval, ApprovalRequest, EngineEvent, Run } from './engines/types'
 import { buildErrors, errorCode, errorText, suggestCheck } from './builds'
 import * as git from './git'
-import { agentSystem, COMMIT_SCHEMA, commitPrompt, LEAD_SCHEMA, leadPrompt, LESSON_SCHEMA, lessonPrompt, PLAN_SCHEMA, planPrompt, REVIEW_SCHEMA, reviewPrompt, taskPrompt } from './prompts'
+import { agentSystem, COMMIT_SCHEMA, commitPrompt, LEAD_SCHEMA, leadPrompt, leadReviewPrompt, LESSON_SCHEMA, lessonPrompt, PLAN_SCHEMA, planPrompt, REVIEW_SCHEMA, reviewPrompt, taskPrompt, type Place } from './prompts'
 import { exposes, grave, needs, unwrap } from './permits'
 import { flagsOf, forbidden, inside, isGitInternal, isSecret, risky } from './risk'
 import { childEnv, run as exec, which } from './shell'
@@ -27,6 +27,8 @@ export interface Host {
   permit?(ids: PermitId[]): void; isPrivate?(project: string): boolean
   /** Opens an address that was sealed when the person saved it. */
   unseal?(sealed: string): string
+  /** The name of this team's sector, and how many sectors the person keeps. */
+  where?(): { sector: string; sectors: number }
 }
 interface Live {
   run: Run | null; task?: Task; at: number; busy: Set<string>; last: string; same: number; failed: number; sent: number; given?: number; partial: LogEntry | null; queue: string[]
@@ -75,7 +77,8 @@ export class Team {
     const file = path.join(this.data, 'space.json'), first = !fs.existsSync(file)
     const p = this.space = { ...blank(), ...readJson<Partial<Space>>(file, {}), asks: [], core: { state: 'idle', says: '' } }
     if (first) for (const o of old) await this.adopt(o.path).catch((e) => console.error('Could not move an old board', e))
-    for (const a of p.agents) if (isBusy(a)) { a.state = 'stopped'; a.mood = 'asleep'; a.status = 'Orbit was closed. Press Resume to continue.' }
+    // Still busy in what was saved means Orbit went away without closing: a crash, or the computer.
+    for (const a of p.agents) if (isBusy(a)) { a.state = 'stopped'; a.mood = 'asleep'; a.status = 'Orbit was closed. Press Resume to continue.'; a.cut = 'crash' }
     for (const t of p.tasks) if (t.state === 'doing') { t.state = 'blocked'; t.wait = 'Orbit was closed' }
     if (p.night?.on) this.endNight('Orbit was closed')
     this.ready = true; await this.survey(); this.save(true); this.changed()
@@ -168,18 +171,25 @@ export class Team {
     })
   }
 
-  async goal(text: string) {
+  /** Files the person gave Orbit with its last goal. The tasks of that goal carry them to the agents. */
+  private given: { goal: string; files: string[] } | null = null
+  async goal(text: string, files: string[] = []) {
     const p = this.p; if (!p.brain) throw new Error('Wake Orbit first.')
+    files = files.filter((f) => fs.existsSync(f)).slice(0, 8); const shown = files.map((f) => path.basename(f).replace(/^[a-z0-9]{6,12}-/, '')); if (!text.trim() && files.length) text = 'Look at what I attached and tell me what you see.'
     if (p.core.state === 'thinking') throw new Error('Orbit is already planning.')
     if (this.moneyLeft() === 0) throw new Error(p.night?.on ? 'The budget for tonight is used up.' : 'Today\'s spending limit is reached. Raise it in Settings.')
     { const over = p.brain.engine !== 'local' && this.tokensOver(); if (over) throw new Error(over) }
-    p.core = { state: 'thinking', says: 'Let me look at the projects.' }; p.plan = null; this.tell('you', 'you', text); this.changed()
+    p.core = { state: 'thinking', says: 'Let me look at the projects.' }; p.plan = null; this.tell('you', 'you', files.length ? `${text}\n(${files.length} attached: ${shown.join(', ')})` : text); this.changed()
     try {
+      // Orbit reads them from a folder of its own, under their real names.
+      const box = path.join(this.data, 'orbit', 'inbox'), attached: string[] = []; fs.rmSync(box, { recursive: true, force: true })
+      if (files.length) { fs.mkdirSync(box, { recursive: true, mode: 0o700 }); for (const [i, f] of files.entries()) { let n = shown[i].replace(/[^\w.\- ]+/g, '_') || 'file'; while (attached.includes(path.join(box, n))) n = `1-${n}`; fs.copyFileSync(f, path.join(box, n)); attached.push(path.join(box, n)) } const hard = shown.filter((n) => cannotRead(p.brain!.engine, n)); if (hard.length) this.tell('orbit', 'note', `Orbit may not be able to read ${hard.join(', ')}. ${cannotRead(p.brain.engine, hard[0])}.`) }
+      this.given = files.length ? { goal: text, files } : null
       await this.survey()
       // An outside engine hears only the name of a local-only project.
       const brain = p.brain, seen = await Promise.all(this.used().map(async (r) => ({ r, open: !r.localOnly || brain.engine === 'local', files: !r.localOnly || brain.engine === 'local' ? (await git.fileList(r.path).catch(() => [])).filter((f) => !isSecret(f)) : [] })).map(async (x) => { const v = await x; const f = v.files.find((n) => /^readme(\.\w+)?$/i.test(n)); let about = ''; if (f) try { about = fs.readFileSync(path.join(v.r.path, f), 'utf8').slice(0, 2000).replace(/\s+/g, ' ').trim() } catch { /* fine without */ } return { ...v, about } }))
       const dirs = seen.filter((x) => x.open).map((x) => x.r.path), home = path.join(this.data, 'orbit'); if (!dirs.length) fs.mkdirSync(home, { recursive: true })
-      const { data } = await this.think(brain.engine, brain.model, planPrompt(p, text, seen, this.host.settings().rules, !!this.host.settings().org), PLAN_SCHEMA, dirs[0] || home, dirs.slice(1))
+      const { data } = await this.think(brain.engine, brain.model, planPrompt(p, text, seen, this.host.settings().rules, !!this.host.settings().org, this.place(), attached), PLAN_SCHEMA, dirs[0] || home, [...dirs.slice(1), ...(attached.length ? [box] : [])])
       if (!data || !Array.isArray(data.tasks)) throw new Error('Orbit could not turn that into a plan. Try again, or say it another way.')
       const plan = this.tidy(data, text)
       p.core = { state: 'idle', says: clip(String(data.reply || (plan.tasks.length ? 'Here is my plan.' : 'There is nothing to do.')), 1200) }
@@ -213,7 +223,7 @@ export class Team {
       const key = keyOf(t); let who = named(t) || made.get(key)
       if (!who) { who = this.make({ role: t.role, engine: t.engine, folder: this.repo(t.project).path, projects: [t.project], model: t.engine === p.brain?.engine ? p.brain.model : '' }).id; made.set(key, who) }
       const tid = id(); ids.set(t.id, tid)
-      const task: Task = { id: tid, title: t.title, detail: t.detail, agent: who, project: t.project, state: 'todo', deps: t.deps.map((x) => ids.get(x)!).filter(Boolean), wait: '', goal: plan.goal, review: t.review, at: Date.now() }
+      const task: Task = { id: tid, title: t.title, detail: t.detail, agent: who, project: t.project, state: 'todo', deps: t.deps.map((x) => ids.get(x)!).filter(Boolean), wait: '', goal: plan.goal, review: t.review, at: Date.now(), ...(this.given?.goal === plan.goal && this.given.files.length ? { files: [...this.given.files] } : {}) }
       p.tasks.push(task)
     }
     p.plan = null; p.core.says = 'On it.'; this.tell('orbit', 'note', `Started ${plan.tasks.length} task${plan.tasks.length > 1 ? 's' : ''}: ${plan.tasks.map((t) => t.title).join(', ')}`); if (p.tasks.length > 300) p.tasks = p.tasks.slice(-300)
@@ -266,6 +276,7 @@ export class Team {
     const t = again ? this.p.tasks.findLast((x) => x.agent === aid && x.state === 'blocked') : undefined
     if (t) void this.begin(a, t, []).catch(() => {}); else { a.state = 'idle'; a.mood = 'idle'; a.status = 'Ready'; a.task = ''; this.changed(); this.next() }
   }
+  private place(): Place { const s = this.host.settings(); return { ...this.host.where?.(), chief: s.chief?.name || '', org: !!s.org } }
   /** Reorganizing: an agent goes under a leader, or back under the chief. A leader takes its own sub-agents along. */
   move(aid: string, to: string) {
     const a = this.agent(aid), p = this.p, mine = p.agents.filter((x) => x.boss === aid)
@@ -311,8 +322,9 @@ export class Team {
       for (const f of files) { let n = path.basename(f).replace(/^[a-z0-9]{6,12}-/, '').replace(/[^\w.\- ]+/g, '_') || 'file'; while (names.includes(`.orbit/inbox/${n}`)) n = `1-${n}`; fs.copyFileSync(f, path.join(box, n)); names.push(`.orbit/inbox/${n}`) }
     } catch (e: any) { this.log(a, { kind: 'note', text: `An attached file could not be read: ${e.message}` }) }
     if (!names.length) return ''
-    const blind = a.engine === 'local' && names.some((n) => /\.(png|jpe?g|gif|webp|heic|pdf)$/i.test(n))
-    return `\n\nThe person attached ${names.length === 1 ? 'a file' : `${names.length} files`} for you. Look at ${names.length === 1 ? 'it' : 'them'} before you start: ${names.join(', ')}. ${names.length === 1 ? 'It is' : 'They are'} for you only, not part of the project, so do not move or commit ${names.length === 1 ? 'it' : 'them'}.${blind ? ' You cannot see pictures or PDFs. If one of them matters for the task, say that you could not look at it.' : ''}`
+    const blind = a.engine === 'local' && names.some((n) => /\.(png|jpe?g|gif|webp|heic|pdf)$/i.test(n)), hard = names.filter((n) => cannotRead(a.engine, n))
+    if (hard.length) this.log(a, { kind: 'note', text: `${a.name} may not be able to read ${hard.map((n) => path.basename(n)).join(', ')}. ${cannotRead(a.engine, hard[0])}.` })
+    return `\n\nThe person attached ${names.length === 1 ? 'a file' : `${names.length} files`} for you. Look at ${names.length === 1 ? 'it' : 'them'} before you start: ${names.join(', ')}. ${names.length === 1 ? 'It is' : 'They are'} for you only, not part of the project, so do not move or commit ${names.length === 1 ? 'it' : 'them'}. If you cannot open or make sense of ${names.length === 1 ? 'it' : 'one of them'}, say so plainly in your answer instead of guessing what it holds.${blind ? ' You cannot see pictures or PDFs. If one of them matters for the task, say that you could not look at it.' : ''}`
   }
   /** A short-lived helper with the same setup as an agent. It does one job and leaves. */
   temp(aid: string, text: string, pid?: string, files: string[] = []) {
@@ -340,9 +352,18 @@ export class Team {
     if (v.retry || (v.agent && t.state === 'blocked')) { t.state = 'todo'; const a = p.agents.find((x) => x.id === t.agent); if (a && !busy(a)) a.tripped = undefined }
     this.next()
   }
+  /** Agents that were working when Orbit went away go on where they stopped. With 'crash', only those that were cut off without warning. */
+  pickUp(only?: 'crash') {
+    const list = this.p.agents.filter((a) => a.cut && (!only || a.cut === only) && !this.live.has(a.id)); if (!list.length) return 0
+    this.tell('orbit', 'note', `${list.map((a) => a.name).join(', ')} ${list.length > 1 ? 'pick' : 'picks'} up where ${list.length > 1 ? 'they' : 'it'} stopped when Orbit closed.`)
+    for (const a of list) { a.cut = undefined; try { this.resume(a.id) } catch (e: any) { this.log(a, { kind: 'note', text: `Could not pick up: ${e.message}` }) } }
+    this.next(); return list.length
+  }
+  /** The person leaves them stopped. Each can still be resumed by hand. */
+  leaveCut() { for (const a of this.p.agents) a.cut = undefined; this.changed() }
   resume(aid: string) {
     const a = this.agent(aid); if (this.live.has(aid)) return
-    a.tripped = undefined; const t = this.p.tasks.findLast((x) => x.agent === aid && x.state === 'blocked')
+    a.tripped = undefined; a.cut = undefined; const t = this.p.tasks.findLast((x) => x.agent === aid && x.state === 'blocked')
     if (t) void this.begin(a, t, [], a.session && a.project === t.project ? 'Continue where you left off. Check the current state of the files first.' : undefined).catch(() => {}); else { a.state = 'idle'; a.mood = 'idle'; a.status = 'Ready'; this.next() }
   }
   stop(aid: string, afterStep = false) {
@@ -358,7 +379,7 @@ export class Team {
   private async begin(a: Agent, t: Task, deps: Task[], follow?: string) {
     if (this.live.has(a.id)) { t.state = 'todo'; return this.next() }
     const p = this.p, l: Live = { run: null, task: t, at: Date.now(), busy: new Set(), last: '', same: 0, failed: 0, sent: 0, partial: null, queue: [], close: () => {}, ended: false, settle: () => {} }
-    this.live.set(a.id, l); t.state = 'doing'; t.wait = ''; if (a.project !== t.project) { a.project = t.project; a.session = undefined; a.context = 0 } a.task = t.title; a.state = 'queued'; a.status = 'Getting its copy ready'; a.mood = 'thinking'; a.stopping = false
+    this.live.set(a.id, l); t.state = 'doing'; t.wait = ''; if (a.project !== t.project) { a.project = t.project; a.session = undefined; a.context = 0 } a.task = t.title; a.state = 'queued'; a.status = 'Getting its copy ready'; a.mood = 'thinking'; a.stopping = false; a.cut = undefined
     if (!follow) this.log(a, { kind: 'note', text: `New task: ${t.title}` })
     this.changed(); if (t.goal && !follow) this.host.pulse('orbit', a.id)
     try {
@@ -382,7 +403,7 @@ export class Team {
       w.base = base; w.task = t.title; w.taskId = t.id; if (!follow) t.proof = []
       const extra = t.files?.length ? this.attach(a, r.id, t.files) : ''; t.files = undefined
       const mail = this.mail.get(a.id) || []; this.mail.delete(a.id)
-      let prompt = (follow ?? taskPrompt(t, names, [...news, ...mail])) + extra, rounds = 0, reviewed = 0, clashed = false, placed = false; const hard: string[] = []
+      let prompt = (follow ?? taskPrompt(t, names, [...news, ...mail])) + extra, rounds = 0, reviewed = 0, led = 0, clashed = false, placed = false; const hard: string[] = []
       for (;;) {
         const got = await this.turn(a, l, prompt)
         if (!got.ok) return
@@ -398,6 +419,24 @@ export class Team {
             hard.push(`The project's check failed after the first try: ${c.first || r.check}`)
             if (rounds++ < 3) { prompt = c.prompt; this.log(a, { kind: 'note', text: `The check failed, so ${a.name} is fixing it.` }); continue }
             throw new Error(`The check still fails: ${c.first || r.check}`)
+          }
+        }
+        // Work a leader handed down goes back to that leader first. It reads the change and accepts it or sends it back, once.
+        const boss = t.from && a.boss === t.from && this.host.settings().org && this.host.settings().leadReview !== false ? p.agents.find((x) => x.id === t.from && !x.boss) : undefined
+        if (w.change && boss && led < 2) {
+          if (BLIND.includes(boss.engine) || this.off(boss.engine) || (r.localOnly && boss.engine !== 'local')) { led = 2; this.log(a, { kind: 'note', text: `Not reviewed by ${boss.name}: ${r.localOnly && boss.engine !== 'local' ? `${r.name} is local only` : `its engine cannot review`}.` }) }
+          else {
+            a.state = 'waiting'; a.status = `Being reviewed by ${boss.name}`; a.mood = 'thinking'; this.host.pulse(a.id, boss.id); this.changed()
+            const data = await this.think(boss.engine, boss.model, leadReviewPrompt(boss, a, t, w.change.files.map((f) => `--- ${f.name}\n${f.lines.map((x) => x.s + x.t).join('\n')}`).join('\n'), this.place()), REVIEW_SCHEMA, copy, [], true).then((x) => x.data, () => null)
+            if (l.ended) return
+            const notes = data && !data.ok ? clip(String(data.notes || '').trim(), 1500) : ''
+            if (!data) { led = 2; this.log(a, { kind: 'note', text: `${boss.name} could not review it, so it goes on as it is.` }) }
+            else if (!notes) { led = 2; t.lead = { by: boss.name, ok: true, notes: '' }; this.message(boss.id, a.id, 'Looks good to me.'); this.log(a, { kind: 'note', text: `${boss.name} reviewed it and accepted it.` }) }
+            else {
+              t.lead = { by: boss.name, ok: false, notes }; this.message(boss.id, a.id, notes); hard.push(`${boss.name}, the leader, reviewed it and found: ${clip(notes, 1200)}`)
+              if (led++ < 1) { this.log(a, { kind: 'note', text: `${boss.name} reviewed it and sent it back: ${clip(notes, 300)}` }); prompt = `${boss.name}, your leader, reviewed your change and sent it back. Fix what is right, and say so if something is wrong.\n\n${notes}`; continue }
+              led = 2; this.log(a, { kind: 'note', text: `${boss.name} still has doubts: ${clip(notes, 300)} It goes on so that you can decide.` })
+            }
           }
         }
         const local = r.localOnly, by = p.agents.find((x) => x.id !== a.id && x.engine !== a.engine && !BLIND.includes(x.engine) && !this.off(x.engine) && (!local || x.engine === 'local')), judge = by?.engine || (p.brain && !this.off(p.brain.engine) ? p.brain.engine : undefined)
@@ -468,7 +507,7 @@ export class Team {
       l.close = () => channel?.close()
       const s = this.host.settings(), kits = s.skills.some((k) => k.origin && a.skills.includes(k.id)), left = [this.moneyLeft(), a.capUsd ? Math.max(0.01, a.capUsd - this.day(a).usd) : undefined].filter((x): x is number => x !== undefined)
       this.day(a).runs++
-      ENGINES[a.engine]({ cwd: this.copy(a), prompt, system: agentSystem(this.p, this.repo(a.project), a, s), model: a.model || (a.engine === 'local' ? s.localModel : ''), auto: this.bypasses(a) ? 'bypass' : a.auto, session: a.session, command: a.command, maxUsd: left.length ? Math.max(0.01, Math.min(...left)) : undefined,
+      ENGINES[a.engine]({ cwd: this.copy(a), prompt, system: agentSystem(this.p, this.repo(a.project), a, s, this.place()), model: a.model || (a.engine === 'local' ? s.localModel : ''), auto: this.bypasses(a) ? 'bypass' : a.auto, session: a.session, command: a.command, maxUsd: left.length ? Math.max(0.01, Math.min(...left)) : undefined,
         bridge: { config: channel?.config || null, servers: s.mcp.filter((m) => a.tools.includes(m.id)) }, local: this.host.local(), skills: kits,
         approve: (r) => this.approve(a, l, r), callTool: (n, v) => this.callTool(a, l, n, v), on: (e) => this.event(a, l, e)
       }).then((r) => { l.run = r; if (l.reason) r.interrupt() }, (e) => this.fail(a, l, e.message))
@@ -510,7 +549,7 @@ export class Team {
     this.close(a, l); void this.keepWork(a, l.task?.project)
     const t = l.task, limit = l.reason === 'limit'
     if (t && t.state === 'doing') { t.state = 'blocked'; t.wait = limit ? 'Stopped by a limit' : l.reason === 'closing' ? 'Orbit was closed' : 'Stopped by you' }
-    if (!limit) { a.state = 'stopped'; a.mood = 'asleep'; a.status = 'Stopped. Press Resume to continue.'; this.log(a, { kind: 'note', text: 'Stopped.' }) }
+    if (!limit) { a.state = 'stopped'; a.mood = 'asleep'; a.status = l.reason === 'closing' ? 'Orbit was closed. Press Resume to continue.' : 'Stopped. Press Resume to continue.'; if (l.reason === 'closing' && t) a.cut = 'closed'; this.log(a, { kind: 'note', text: 'Stopped.' }) }
     l.settle(r); this.changed()
   }
   private fail(a: Agent, l: Live, message: string) {
@@ -648,7 +687,7 @@ export class Team {
   /** A sub-agent tells its leader that the work it was given is finished. */
   private report(a: Agent, t: Task) {
     const b = this.p.agents.find((x) => x.id === t.from); this.host.pulse(a.id, b?.id || 'orbit'); if (!b) return
-    const line = `${a.name}, your sub-agent, finished "${t.title}". Its change is in its own copy and goes to the person like yours. It said: ${clip((t.result || 'Done.').replace(/\s+/g, ' '), 600)}`
+    const line = `${a.name}, your sub-agent, finished "${t.title}". Its change is in its own copy and goes to the person like yours.${t.lead ? (t.lead.ok ? ' You reviewed it and accepted it.' : ` You reviewed it twice and this is still open: ${clip(t.lead.notes, 400)}`) : ''} It said: ${clip((t.result || 'Done.').replace(/\s+/g, ' '), 600)}`
     this.message(a.id, b.id, `Finished: ${t.title}`)
     if (!this.live.get(b.id)?.run?.send(line)) this.mail.set(b.id, [...(this.mail.get(b.id) || []), line].slice(-12))
   }
@@ -659,7 +698,7 @@ export class Team {
     if (BLIND.includes(b.engine) || this.off(b.engine) || (b.engine !== 'local' && this.repo(a.project).localOnly)) { count('reached'); return '' }
     const was = a.status; a.status = `Asking ${b.name}`; this.host.pulse(a.id, b.id); this.changed()
     try {
-      const { data } = await this.think(b.engine, b.model, leadPrompt(b, a, l.task, question, options), LEAD_SCHEMA, this.copy(a), [], true), answer = clip(String(data?.answer || '').trim(), 1000)
+      const { data } = await this.think(b.engine, b.model, leadPrompt(b, a, l.task, question, options, this.place()), LEAD_SCHEMA, this.copy(a), [], true), answer = clip(String(data?.answer || '').trim(), 1000)
       if (l.ended) return ''
       if (!answer || data?.person) { count('reached'); return '' }
       count('settled'); this.message(b.id, a.id, answer); this.log(a, { kind: 'note', text: `${b.name} decided: ${clip(answer, 300)}` })

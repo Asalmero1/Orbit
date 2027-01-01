@@ -52,7 +52,7 @@ export class Sectors {
     const base = freshConfig(), config: SectorConfig = { ...base, ...saved, limits: { ...base.limits, ...saved.limits, tokens: { ...base.limits.tokens, ...saved.limits?.tokens } } }, dir = this.dir(sid)
     const s = { id: sid, name, config } as Sector
     s.team = new Team(dir, {
-      settings: () => this.settings(s), local: () => this.host.local(), changed: () => this.host.changed(),
+      settings: () => this.settings(s), local: () => this.host.local(), changed: () => this.host.changed(), where: () => ({ sector: s.name, sectors: this.list.length }),
       pulse: (a, b) => { if (this.here === s) this.host.pulse(a, b) },
       notify: (title, body, screen, agent) => this.host.notify(this.list.length > 1 ? `${s.name}: ${title}` : title, body, screen, agent, s.id),
       permit: (ids) => { config.allow = [...new Set([...config.allow, ...ids])]; this.save() }, unseal: (x) => (this.host.unseal ? this.host.unseal(x) : x),
@@ -121,6 +121,8 @@ export class Sectors {
     this.host.changed()
   }
 
+  /** Every sector's agents that were cut off go on. Returns how many. */
+  pickUp(only?: 'crash') { return this.list.reduce((n, s) => n + s.team.pickUp(only), 0) }
   settings(s = this.here): Settings { return { ...this.host.settings(), ...s.config } }
   /** The same for the window, which never gets an address that was sealed. */
   shown(): Settings { const v = this.settings(); return { ...v, triggers: v.triggers.map(({ sealed: _, ...t }) => t) } }

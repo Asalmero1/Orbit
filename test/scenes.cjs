@@ -195,6 +195,45 @@ module.exports = {
     await t.click('Generate an agent'); await t.until('Any folder works'); await t.click('Recipes'); await t.until('Recipes has no Git or other version control'); await t.wait(500); await t.shot('plain-form'); await t.type('Name', 'Basil'); await t.click('Generate'); await t.until('Welcome to the team.', 30000)
     assert.equal((await t.state()).space.projects[0].plain, true); await t.click('Settings'); await t.click('Projects'); await t.until('no version control'); await t.wait(400); await t.shot('plain-settings'); assert.equal(fs.existsSync(path.join(dir, '.git')), false)
   },
+  async update(t) {
+    const top = () => t.js(`document.querySelector('header .newv')?.innerText.trim()||''`)
+    await t.until('Orbit is asleep'); assert.equal(await top(), '', 'nothing is shown before anything is known'); assert.equal((await t.state()).update.version, '')
+    await t.click('Settings'); await t.click('General'); await t.until('Look for new versions'); await t.click('Check for updates'); await t.until('Orbit 0.7.0-beta.3 is available'); await t.wait(400)
+    let text = await t.text(); assert.match(text, /You have \S+ Orbit can download it and replace itself\./); assert.match(text, /Your agents, sectors and settings stay as they are/); assert.equal(await top(), 'New version available'); await t.shot('update-found')
+    let u = (await t.state()).update; assert.equal(u.state, 'found'); assert.equal(u.can, true); assert.equal(u.page, 'https://github.com/Asalmero1/Orbit/releases/tag/v0.7.0-beta.3')
+    await t.click('Later'); await t.wait(200); assert.doesNotMatch(await t.text(), /is available/); assert.equal(await top(), 'New version available', 'the button stays');
+    await t.click('Orbit'); await t.wait(300); assert.equal(await top(), 'New version available', 'on every screen'); await t.shot('update-button')
+    await t.press('New version available'); await t.until('Orbit 0.7.0-beta.3 is available'); await t.click('Update now'); await t.until('Orbit 0.7.0-beta.3 is ready'); await t.wait(300); assert.equal(await top(), 'Restart to update'); assert.match(await t.text(), /Agents that are still working stop when it restarts/); await t.shot('update-ready')
+    await t.call('askUpdate'); await t.wait(300); assert.equal((await t.state()).update.state, 'ready', 'asking again does not lose the download')
+    await t.click('Restart and update'); await t.until('Restarting…'); u = (await t.state()).update; assert.equal(u.note, 'Restarting…')
+    await t.call('saveSettings', { updates: false }); assert.equal((await t.state()).settings.updates, false)
+  },
+  async drop(t) {
+    // Files dragged in from outside, as the system would hand them over.
+    const drag = (sel, kind, names) => t.js(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)throw new Error('nothing at ${sel}');const d=new DataTransfer();for(const n of ${JSON.stringify(names)})d.items.add(new File(['hello'],n));return e.dispatchEvent(new DragEvent(${JSON.stringify(kind)},{bubbles:true,cancelable:true,dataTransfer:d}))})()`)
+    const chips = (sel) => t.js(`[...document.querySelectorAll(${JSON.stringify(sel + ' .chips > span')})].map(e=>e.querySelector('.cut').textContent+(e.classList.contains('unsure')?'?':''))`)
+    await t.until('Orbit is asleep'); await drag('header', 'drop', ['a.txt']); await t.until('Wake Orbit first, then drop the files.')
+    await wake(t); const id = await make(t, { role: 'API', name: 'Ada' }); await t.until('Welcome to the team.', 40000); await t.wait(800)
+    // Over Orbit: it says where they would go, and they land in Orbit's text box. The one no engine opens by itself is marked.
+    await drag('.core', 'dragover', ['brief.txt']); await t.until('Drop to give Orbit these files'); assert.equal(await t.js(`document.querySelector('.core').classList.contains('drop')`), true)
+    await drag('.core', 'drop', ['brief.txt', 'deck.pptx']); await t.until('deck.pptx'); await t.wait(300); assert.deepEqual(await chips('.goal'), ['brief.txt', 'deck.pptx?']); assert.match(await t.text(), /Claude Code cannot open this kind of file by itself\./); assert.doesNotMatch(await t.text(), /Drop to give/); await t.shot('drop-orbit')
+    await t.click('Remove deck.pptx'); await t.wait(200); assert.deepEqual(await chips('.goal'), ['brief.txt']); assert.doesNotMatch(await t.text(), /cannot open this kind/)
+    // Sent with the goal: Orbit hears of the file, and the agent that gets the task finds it in its inbox.
+    await t.type('Goal for the team', 'Do what the brief says'); await t.enter('Goal for the team'); await t.wait(600); assert.deepEqual(await chips('.goal'), []); assert.match((await t.state()).space.feed.find((x) => x.kind === 'you').text, /\(1 attached: brief\.txt\)/)
+    { const walk = (d, found = []) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const q = path.join(d, f.name); if (!f.isDirectory()) continue; if (f.name === 'inbox') found.push(...fs.readdirSync(q)); else if (f.name !== '.git') walk(q, found) } return found }; let found = []; for (let i = 0; i < 200 && !found.includes('brief.txt'); i++) { await t.wait(300); found = walk(process.env.ORBIT_DATA).filter((n) => n === 'brief.txt'); if (found.length < 2) found = [] } assert.ok(found.length >= 2, 'Orbit has the brief, and so does the agent with the task') }
+    await t.call('stopAll'); await t.wait(600)
+    await t.click('Orbit'); await t.wait(500)
+    // On an agent in the team list: its own text box opens with the files in it.
+    const mate = `.mate[data-drop="${id}"]`; await drag(mate, 'dragover', ['shot.png']); await t.until('Drop to give Ada these files'); assert.equal(await t.js(`document.querySelector(${JSON.stringify(mate)}).classList.contains('drop')`), true); await t.shot('drop-agent-over')
+    await drag(mate, 'drop', ['shot.png', 'notes.md']); await t.until('notes.md'); await t.wait(300); assert.deepEqual(await chips('.composer'), ['shot.png', 'notes.md']); assert.deepEqual(await chips('.goal'), []); await t.shot('drop-agent')
+    // Anywhere else while that agent's box is open, they go to the same agent. A file dropped into the box itself is not taken twice.
+    await drag('header', 'drop', ['more.txt']); await t.until('more.txt'); await t.wait(200); assert.deepEqual(await chips('.composer'), ['shot.png', 'notes.md', 'more.txt'])
+    await drag('.composer input', 'drop', ['last.txt']); await t.until('last.txt'); await t.wait(300); assert.deepEqual(await chips('.composer'), ['shot.png', 'notes.md', 'more.txt', 'last.txt'])
+    // Something dragged that is not a file changes nothing.
+    await t.js(`document.querySelector('header').dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:new DataTransfer()}))`); await t.wait(150); assert.doesNotMatch(await t.text(), /Drop to give/)
+    // The two new choices are in Settings.
+    await t.click('Settings'); await t.click('General'); await t.until('Leaders review their sub-agents'); await t.until('Pick up after a crash or an update'); const set = (await t.state()).settings; assert.equal(set.leadReview, true); assert.equal(set.pickUp, true)
+  },
   async reset(t) {
     const fs = require('node:fs'), path = require('node:path'), data = process.env.ORBIT_DATA, has = (f) => fs.existsSync(path.join(data, f))
     await wake(t); await make(t, { role: 'API' }); await t.until('Welcome to the team.', 40000); await t.wait(800); assert.ok(has('settings.json') && has('sectors.json'), 'Orbit keeps its files')

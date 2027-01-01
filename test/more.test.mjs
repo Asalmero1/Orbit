@@ -255,3 +255,44 @@ test('reset: wipes what Orbit keeps, and the Orbit folder only when it is really
   core.wipe(data, mine); core.wipe(data, plain); assert.ok(fs.existsSync(path.join(mine, '.git/HEAD')), 'a project is never deleted'); assert.ok(fs.existsSync(path.join(plain, 'notes.txt')), 'nor a folder that is not Orbit\'s')
   core.wipe(data, home); assert.ok(!fs.existsSync(home)); core.wipe(path.join(d, 'nothing')); fs.rmSync(d, { recursive: true, force: true })
 })
+
+test('updates: the newest release above this version is found, betas only for people on a beta, and the download ends ready', async () => {
+  const { newer, choose, isBeta, Updater, serve } = core, at = 'https://github.com/Asalmero1/Orbit/releases'
+  for (const [a, b] of [['0.7.1', '0.7.0'], ['0.7.0', '0.7.0-beta.9'], ['0.7.0-beta.10', '0.7.0-beta.9'], ['0.7.0-beta.3', '0.7.0-beta.2'], ['1.0.0', '0.99.99'], ['0.7.0-rc.1', '0.7.0-beta.9']]) { assert.ok(newer(a, b), `${a} after ${b}`); assert.ok(!newer(b, a), `${b} not after ${a}`) }
+  assert.ok(!newer('0.7.0', '0.7.0')); assert.ok(!newer('latest', '0.7.0')); assert.ok(isBeta('0.7.0-beta.2') && !isBeta('0.7.0'))
+  const rel = (v, more = {}) => ({ tag_name: 'v' + v, prerelease: v.includes('-'), draft: false, html_url: `${at}/tag/v${v}`, body: 'Notes ' + v, assets: [{ name: `Orbit-${v}-mac.dmg`, state: 'uploaded', browser_download_url: `${at}/download/v${v}/Orbit-${v}-mac.dmg` }, { name: `Orbit-${v}-mac.zip`, state: 'uploaded', browser_download_url: `${at}/download/v${v}/Orbit-${v}-mac.zip` }], ...more })
+  const list = [rel('0.9.0', { draft: true }), rel('0.8.0-beta.1'), rel('0.7.1'), rel('0.7.0'), rel('0.7.0-beta.3'), { tag_name: 'nightly' }, null]
+  assert.equal(choose(list, '0.7.0-beta.2').version, '0.8.0-beta.1', 'on a beta, the newest of all'); assert.equal(choose(list, '0.7.0').version, '0.7.1', 'on a full version, no betas'); assert.equal(choose(list, '0.8.0'), null); assert.equal(choose('nonsense', '0.7.0'), null)
+  assert.equal(choose(list, '0.7.0').zip, `${at}/download/v0.7.1/Orbit-0.7.1-mac.zip`)
+  // An address that is not Orbit's own page is never used.
+  const odd = choose([rel('0.7.1', { html_url: 'https://example.com/x', assets: [{ name: 'Orbit-0.7.1-mac.zip', state: 'uploaded', browser_download_url: 'https://example.com/Orbit-0.7.1-mac.zip' }] })], '0.7.0'); assert.equal(odd.page, at); assert.equal(odd.zip, '')
+  // The answer the system's updater gets, on this computer only.
+  const f = await serve(choose(list, '0.7.0')); assert.match(f.url, /^http:\/\/127\.0\.0\.1:\d+\//); const got = await (await fetch(f.url)).json(); f.close(); assert.equal(got.url, `${at}/download/v0.7.1/Orbit-0.7.1-mac.zip`); assert.equal(got.name, 'Orbit 0.7.1')
+  let feed = list, changes = 0, started = '', installed = 0
+  const up = new Updater({ version: '0.7.0', latest: async () => { if (feed === null) throw new Error('offline'); return feed }, changed: () => changes++, driver: { start: (u) => { started = u }, install: () => installed++ } })
+  assert.equal(up.state.version, ''); up.install(); await up.load(); assert.equal(installed, 0, 'nothing happens before something is found')
+  await up.check(); assert.equal(up.state.state, 'found'); assert.equal(up.state.version, '0.7.1'); assert.equal(up.state.can, true); assert.ok(changes > 0)
+  feed = null; await up.check(); assert.equal(up.state.state, 'found', 'being offline does not lose what was found'); feed = list
+  await up.load(); assert.equal(up.state.state, 'loading'); assert.match(started, /^http:\/\/127\.0\.0\.1:/); await up.check(); assert.equal(up.state.state, 'loading', 'a check does not disturb a download')
+  up.failed('code signature did not match'); assert.equal(up.state.state, 'failed'); assert.match(up.state.note, /could not be downloaded here\. code signature did not match/); assert.equal(up.state.can, false)
+  await up.check(); await up.load(); up.loaded(); assert.equal(up.state.state, 'ready'); up.install(); assert.equal(installed, 1); assert.equal(up.state.note, 'Restarting…'); up.stop()
+  // Without a way to replace itself, and without the file, Orbit only points to the page.
+  const page = new Updater({ version: '0.7.0', latest: async () => list, changed() {} }); await page.check(); assert.equal(page.state.can, false); await page.load(); assert.equal(page.state.state, 'found')
+  const none = new Updater({ version: '0.7.0', latest: async () => { throw new Error('offline') }, changed() {} }); await none.check(); assert.equal(none.state.state, 'none'); assert.match(none.state.note, /could not reach GitHub/)
+  const same = new Updater({ version: '0.8.0', latest: async () => list, changed() {} }); await same.check(); assert.equal(same.state.state, 'none'); assert.equal(same.state.note, '')
+})
+
+test('everyone is told where they are: the app, the person they work for, the sector and the name of their Orbit', async () => {
+  const { team, p, settings } = await setup(), a = await team.generate({ name: 'Ada', role: 'API' }), r = team.repo(a.project)
+  const sys = core.agentSystem(p(), r, a, settings, { sector: 'Shop', sectors: 3 })
+  assert.match(sys, /You work inside Orbit, a desktop app on one person's own computer/); assert.match(sys, /You work for that person/); assert.match(sys, /This team is the sector "Shop", one of 3 separate ones the person keeps/); assert.match(sys, /Orbit is also the name of the team's coordinator\. It turns/)
+  assert.ok(sys.indexOf('Where you are:') < sys.indexOf('How you work here:'), 'before the rules of the work'); assert.doesNotMatch(sys, /organization/)
+  const org = core.agentSystem(p(), r, a, { ...settings, org: true, chief: { name: 'Nova', tint: '' } }, { sector: 'Shop', sectors: 1 })
+  assert.match(org, /which the person calls Nova here/); assert.match(org, /This team is the department "Shop"\./); assert.match(org, /the person on top, then Nova as chief, then leaders, then their sub-agents/)
+  const plan = core.planPrompt(p(), 'Add a cart', [], '', false, { sector: 'Shop', sectors: 2, chief: 'Nova' })
+  assert.match(plan, /WHERE YOU ARE\nYou run inside Orbit, a desktop app on one person's own computer\. The app is named after you, and in this team the person calls you Nova/); assert.match(plan, /You and the whole team work for that person/); assert.ok(plan.indexOf('WHERE YOU ARE') < plan.indexOf('GOAL'))
+  assert.match(core.planPrompt(p(), 'Add a cart', []), /The app is named after you\. In it/, 'without a place it still says where it is')
+  const b = await team.generate({ name: 'Bo', role: 'Tests' }); assert.match(core.leadPrompt(a, b, undefined, 'Which name?', [], { chief: 'Nova' }), /works inside Orbit, a desktop app on one person's own computer, and everyone on it works for that person\. Its coordinator, Orbit, is called Nova here\./)
+  // The real team passes it on: what the engine gets as its standing instructions names the app.
+  assert.match(core.agentSystem(p(), r, a, settings), /Where you are:/)
+})

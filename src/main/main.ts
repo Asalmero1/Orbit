@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from 'electron'
+import { app, autoUpdater, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -11,6 +11,7 @@ import { Home } from './home'
 import { Setup } from './setup'
 import { fetchModel, modelFile, transcribe, VOICE, voiceStatus } from './speech'
 import { clip, id, readJson, wipe, writeJson } from './store'
+import { FEED, Updater } from './update'
 
 if (process.env.ORBIT_DATA) app.setPath('userData', process.env.ORBIT_DATA)
 if (!app.requestSingleInstanceLock()) app.exit(0)
@@ -18,7 +19,7 @@ app.setName('Orbit')
 const file = path.join(app.getPath('userData'), 'settings.json'), PAGE = path.join(__dirname, 'index.html')
 const saved = readJson<{ settings?: Partial<Settings>; recent?: { path: string; name: string }[]; key?: string; home?: string }>(file, {})
 // These are the same in every sector. Each sector keeps the rest itself.
-const base = { follow: true, notify: true, speak: false, dock: true, org: false, plain: false, awake: true, seen: false, localUrl: '', hasLocalKey: false, off: [] as EngineId[] }
+const base = { follow: true, notify: true, speak: false, dock: true, org: false, plain: false, awake: true, updates: true, leadReview: true, pickUp: true, seen: false, localUrl: '', hasLocalKey: false, off: [] as EngineId[] }
 const settings = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, (saved.settings as any)?.[k] ?? v])) as typeof base
 let voice: Settings['voice'] = { tool: false, model: false }, gh = false
 let recent = saved.recent || [], sealed = saved.key || '', key = '', engines: EngineStatus[] = [], checking = false, win: BrowserWindow | null = null, timer: NodeJS.Timeout | null = null, leaving = false
@@ -33,7 +34,7 @@ const team = () => sectors.here.team, skills = () => sectors.here.skills
 const push = (p: Pushed) => { if (win && !win.isDestroyed()) win.webContents.send('push', p) }
 // The window gets a light copy. It asks for one agent's full log and change when it shows them.
 const light = (a: Agent): Agent => ({ ...a, log: [], raw: '', work: a.work.map((w) => ({ ...w, change: undefined })) })
-const snapshot = (): Snapshot => ({ here: sectors.here.id, sectors: sectors.view(), space: { ...team().space, agents: team().space.agents.map(light) }, recent, settings: { ...sectors.shown(), voice }, engines, checking, needs: setup.needs, surveying: setup.checking, home: { path: homeDir, backups: backups.slice(0, 8), note: homeNote }, gh, callUrl: sectors.callUrl, platform: process.platform, version: app.getVersion() })
+const snapshot = (): Snapshot => ({ here: sectors.here.id, sectors: sectors.view(), space: { ...team().space, agents: team().space.agents.map(light) }, recent, settings: { ...sectors.shown(), voice }, engines, checking, needs: setup.needs, surveying: setup.checking, home: { path: homeDir, backups: backups.slice(0, 8), note: homeNote }, gh, callUrl: sectors.callUrl, platform: process.platform, version: app.getVersion(), update: updater.state })
 // Long jobs should not end because the computer went to sleep.
 let awake = -1
 const rest = () => { const want = settings.awake && sectors.running; if (want && awake < 0) awake = powerSaveBlocker.start('prevent-app-suspension'); if (!want && awake >= 0) { powerSaveBlocker.stop(awake); awake = -1 } }
@@ -62,6 +63,19 @@ function mirror() {
 }
 // Under test nothing is asked online: the newest versions come from the test.
 const setup = new Setup({ changed: () => changed(), cwd: app.getPath('userData'), done: () => void check(), model: { has: () => fs.existsSync(modelFile(app.getPath('userData'))), get: (p) => fetchModel(app.getPath('userData'), p) }, ...(process.env.ORBIT_OFFSCREEN ? { latest: async () => JSON.parse(process.env.ORBIT_NEWEST || '{}') } : {}) })
+// Left behind just before Orbit restarts to update itself, so the agents it stopped go on afterwards.
+const AGAIN = path.join(app.getPath('userData'), 'pick-up-once')
+// Where Orbit runs as the signed app on a Mac, the system's updater replaces it. Elsewhere the person gets the download page. Under test the releases come from the test.
+const test = !!process.env.ORBIT_OFFSCREEN, selfUpdate = process.platform === 'darwin' && app.isPackaged && !test
+let sure = false
+const updater: Updater = new Updater({
+  version: process.env.ORBIT_VERSION || app.getVersion(), changed: () => changed(),
+  latest: test ? async () => JSON.parse(process.env.ORBIT_RELEASES || '[]') : async () => { const r = await fetch(FEED, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Orbit' }, signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw new Error(`GitHub answered ${r.status}`); return r.json() },
+  driver: test && process.env.ORBIT_RELEASES ? { start: () => void setTimeout(() => updater.loaded(), 300), install() {} } : selfUpdate ? { start(feed) { autoUpdater.setFeedURL({ url: feed }); autoUpdater.checkForUpdates() }, install() { sure = true; try { fs.writeFileSync(AGAIN, '') } catch { /* they can still be resumed by hand */ } autoUpdater.quitAndInstall() } } : undefined
+})
+if (selfUpdate) { autoUpdater.on('update-downloaded', () => updater.loaded()); autoUpdater.on('update-not-available', () => updater.failed('')); autoUpdater.on('error', (e) => updater.failed(String(e?.message || e))) }
+/** Asked by the person, from the menu or Settings: the window shows the answer either way. */
+const askUpdate = async () => { win?.show(); push({ kind: 'update' }); await updater.check() }
 async function check() { checking = true; changed(); try { void voiceStatus(app.getPath('userData')).then((v) => { voice = { ...voice, ...v }; changed() }); void which('gh').then((x) => { gh = !!x; changed() }); engines = await probe({ url: settings.localUrl, key }); const l = engines.find((e) => e.id === 'local'); if (l) sectors.offer(l.models.map((m) => m.id)) } finally { checking = false; changed() } }
 /** The window can only use folders the person picked in the system's own dialog, now or before. */
 const known = (f: string) => recent.some((r) => r.path === f) || team().space.agents.some((a) => a.folder === f)
@@ -93,7 +107,7 @@ function sweep() { try { for (const f of fs.readdirSync(box())) { const p = path
 const AGENT_KEYS = ['name', 'role', 'about', 'engine', 'model', 'auto', 'tint', 'capTokens', 'capUsd'] as const
 
 const calls: Record<string, (...a: any[]) => unknown> = {
-  snapshot, check,
+  snapshot, check, askUpdate, loadUpdate: () => updater.load(), installUpdate: () => updater.install(), updatePage: () => shell.openExternal(updater.state.page),
   /** Deletes all that Orbit keeps and starts it again as on the first day. Project folders and the engines' own sign-ins are not touched. */
   async reset(alsoFolder?: boolean) {
     if (leaving) return; leaving = true; setup.stop(); if (homeTimer) clearTimeout(homeTimer); homeTimer = null
@@ -119,7 +133,7 @@ const calls: Record<string, (...a: any[]) => unknown> = {
   agent: (id: string) => { const a = team().space.agents.find((x) => x.id === id); return a && { log: a.log, raw: a.raw, work: a.work } },
   async pick() { const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'], message: 'Choose the folder of a project, or a folder that holds several Git projects' }); return r.canceled ? null : look(r.filePaths[0]) },
   look: (f: string) => look(must({ folder: f }).folder),
-  setProject: (id: string, v: object) => sectors.setProject(id, v), wake: (b: any) => team().wake(b), sleep: () => team().sleep(), goal: (t: string) => team().goal(t), stopPlanning: () => team().stopPlanning(), dropPlan: () => team().dropPlan(), startPlan: (p: any) => team().startPlan(p),
+  setProject: (id: string, v: object) => sectors.setProject(id, v), wake: (b: any) => team().wake(b), sleep: () => team().sleep(), goal: (t: string, files?: string[]) => team().goal(t, mine(files)), pickUp: () => team().pickUp(), leaveCut: () => team().leaveCut(), stopPlanning: () => team().stopPlanning(), dropPlan: () => team().dropPlan(), startPlan: (p: any) => team().startPlan(p),
   generate: async (v: any) => (await team().generate(must(v))).id, edit: (id: string, v: any) => team().edit(id, must(v)), remove: (id: string) => team().remove(id), restart: (id: string) => team().restart(String(id)), move: (id: string, to: string) => team().move(String(id), String(to || '')), visit: (id: string) => { sectors.visit(id); show() }, addSector: async (n: string) => { const s = await sectors.add(n); show(); return s.id }, renameSector: (id: string, n: string) => sectors.rename(id, n), removeSector: (id: string) => sectors.remove(id),
   say: (id: string, t: string, project?: string, files?: string[]) => team().say(id, t, project, mine(files)), temp: (id: string, t: string, project?: string, files?: string[]) => team().temp(id, t, project, mine(files)),
   async attachPick() { const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], message: 'Choose files for the agent to look at' }); return r.canceled ? [] : r.filePaths.slice(0, 8).map((f) => offer(f)) },
@@ -152,7 +166,7 @@ const calls: Record<string, (...a: any[]) => unknown> = {
   async voiceModel() { if (voice?.loading !== undefined) return; voice = { ...voice!, loading: 0 }; changed(); try { await fetchModel(app.getPath('userData'), (n) => { voice = { ...voice!, loading: n }; changed() }) } finally { voice = { ...(await voiceStatus(app.getPath('userData'))) }; changed() } }, stop: (id: string, after: boolean) => team().stop(id, after), stopAll: () => team().stopAll(), resume: (id: string) => team().resume(id), addTask: (v: any) => team().addTask(v), moveTask: (id: string, v: any) => team().moveTask(id, v),
   answer: (id: string, t: string) => team().answer(id, t), merge: (id: string, project: string) => team().merge(id, project), discard: (id: string, project: string) => team().discard(id, project), undo: (id: string, project: string, why?: string) => team().undo(id, project, String(why || '')), remember: (t: string, project: string) => team().remember(t, project), forget: (id: string) => team().forget(id),
   saveSchedule: (s: any) => team().saveSchedule(s), removeSchedule: (id: string) => team().removeSchedule(id), runSchedule: (id: string) => { const s = team().space.schedules.find((x) => x.id === id); if (s) return team().fire(s) },
-  saveSettings(v: Partial<Settings>) { for (const k of Object.keys(base) as (keyof typeof base)[]) if (v[k] !== undefined && k !== 'hasLocalKey' && k !== 'off') (settings as any)[k] = v[k]; persist(); if (SECTOR_KEYS.some((k) => v[k] !== undefined)) sectors.configure(v); changed(); if (v.localUrl !== undefined) void check() },
+  saveSettings(v: Partial<Settings>) { for (const k of Object.keys(base) as (keyof typeof base)[]) if (v[k] !== undefined && k !== 'hasLocalKey' && k !== 'off') (settings as any)[k] = v[k]; persist(); if (SECTOR_KEYS.some((k) => v[k] !== undefined)) sectors.configure(v); changed(); if (v.localUrl !== undefined) void check(); if (v.updates === true && !test) void updater.check() },
   saveKey(k: string) { key = k.trim(); settings.hasLocalKey = !!key; const safe = safeStorage.isEncryptionAvailable(); sealed = key && safe ? safeStorage.encryptString(key).toString('base64') : ''; persist(); void check(); return safe || !key ? '' : 'This computer has no secure storage, so the key is kept only until you quit.' },
   /** Stops or starts using an engine in Orbit. The tool itself stays signed in. */
   connect(e: EngineId, on: boolean) { if (!on && sectors.list.some((x) => x.team.uses(e))) throw new Error('Stop the agents that are working on it first.'); settings.off = [...settings.off.filter((x) => x !== e), ...(on ? [] : [e])]; persist(); changed() },
@@ -179,12 +193,17 @@ function create() {
 }
 app.on('second-instance', () => { win?.show(); win?.focus() })
 app.whenReady().then(async () => {
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { label: 'File', submenu: [{ role: 'close' }] }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]))
+  const look = { label: 'Check for Updates…', click: () => { if (!win) create(); void askUpdate() } }, mac = process.platform === 'darwin'
+  Menu.setApplicationMenu(Menu.buildFromTemplate([...(mac ? [{ label: 'Orbit', submenu: [{ role: 'about' as const }, look, { type: 'separator' as const }, { role: 'services' as const }, { type: 'separator' as const }, { role: 'hide' as const }, { role: 'hideOthers' as const }, { role: 'unhide' as const }, { type: 'separator' as const }, { role: 'quit' as const }] }] : []), { label: 'File', submenu: [{ role: 'close' }] }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }, ...(mac ? [] : [{ label: 'Help', submenu: [look] }])]))
   if (sealed) try { key = safeStorage.decryptString(Buffer.from(sealed, 'base64')) } catch { sealed = '' }
   settings.hasLocalKey = !!key
   await startBridge(); await sectors.load(recent, saved.settings as Partial<SectorConfig>)
   if (!app.isPackaged && process.platform === 'darwin' && !process.env.ORBIT_OFFSCREEN) try { app.dock?.setIcon(path.join(__dirname, '..', 'assets', 'icon.png')) } catch { /* the default icon stays */ }
   create(); void check(); void setup.survey(); sweep(); persist(); mirror()
+  // After a crash, and after an update that stopped them, agents go on by themselves. After an ordinary quit the window asks.
+  { const again = fs.existsSync(AGAIN); fs.rmSync(AGAIN, { force: true }); if (settings.pickUp && !test) setTimeout(() => { try { sectors.pickUp(again ? undefined : 'crash') } catch { /* each agent can still be resumed by hand */ } }, 2500) }
+  // Once shortly after the start, then a few times a day, unless the person turned it off.
+  if (!test) { const auto = () => { if (settings.updates) void updater.check() }; setTimeout(auto, 10_000); setInterval(auto, 6 * 3600e3) }
 })
 let looked = 0; app.on('browser-window-focus', () => { if (!checking && Date.now() - signing < 15 * 60_000) void check(); if (Date.now() - looked > 5000 && !sectors.running) { looked = Date.now(); void sectors.survey() } })
 app.on('activate', () => { if (!win) create() })
@@ -192,6 +211,6 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 app.on('before-quit', (e) => {
   if (leaving) return
   e.preventDefault()
-  if (sectors.running && !process.env.ORBIT_OFFSCREEN && dialog.showMessageBoxSync({ type: 'question', message: 'Agents are still working', detail: 'They stop when Orbit closes. Their work so far is kept.', buttons: ['Quit', 'Keep working'], cancelId: 1, defaultId: 1 }) === 1) return
-  leaving = true; setup.stop(); if (homeTimer) { clearTimeout(homeTimer); mirror() } void sectors.shutdown().finally(() => { stopBridge(); setTimeout(() => app.exit(0), sectors.running ? 800 : 50) })
+  if (sectors.running && !sure && !process.env.ORBIT_OFFSCREEN && dialog.showMessageBoxSync({ type: 'question', message: 'Agents are still working', detail: 'They stop when Orbit closes. Their work so far is kept.', buttons: ['Quit', 'Keep working'], cancelId: 1, defaultId: 1 }) === 1) return
+  leaving = true; setup.stop(); updater.stop(); if (homeTimer) { clearTimeout(homeTimer); mirror() } void sectors.shutdown().finally(() => { stopBridge(); setTimeout(() => app.exit(0), sectors.running ? 800 : 50) })
 })

@@ -1,9 +1,25 @@
 // Screens and pieces of the newer features: attaching and speaking, proof, temps, triggers, the outside, the night shift.
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { EVENTS, PERIODS, tokensUsed, type Agent, type EventId, type Proof, type Report, type Trigger } from '../shared'
+import { cannotRead, EVENTS, PERIODS, tokensUsed, type Agent, type EngineId, type EventId, type Proof, type Report, type Trigger } from '../shared'
 import { Bar, Btn, clock, Face, Field, Modal, num, repo, running, Seg, Setting, when, type Act, type Ctx } from './ui'
 
-interface Attached { path: string; name: string; size: number }
+export interface Attached { path: string; name: string; size: number }
+// Files dropped somewhere else in the window wait here until the text box of the one they are for takes them.
+const handed = new Map<string, Attached[]>()
+export const handOver = (to: string, list: Attached[]) => { handed.set(to, [...(handed.get(to) || []), ...list].slice(0, 8)); dispatchEvent(new CustomEvent('orbit-files', { detail: to })) }
+export const takeOver = (to: string) => { const l = handed.get(to) || []; handed.delete(to); return l }
+/** Sends dropped or pasted files to Orbit, which keeps a copy. A folder, or a file that is too large, is left out and said. */
+export async function upload(act: Act, list: File[]): Promise<Attached[]> {
+  const got: Attached[] = []; let folder = false
+  for (const f of list.slice(0, 8)) { let b: Uint8Array; try { b = new Uint8Array(await f.arrayBuffer()) } catch { folder = true; continue } const x = await act('attachBytes', f.name || 'pasted.png', b); if (x) got.push(x) }
+  if (folder) await act('oops', 'A folder cannot be attached. Drop the files themselves.')
+  return got
+}
+/** The attached files as chips. One an engine may not be able to read is marked, and the reason stands below. */
+export function Chips({ files, engine, remove }: { files: Attached[]; engine?: EngineId; remove(f: Attached): void }) {
+  const why = engine ? [...new Set(files.map((f) => cannotRead(engine, f.name)).filter(Boolean))] : []
+  return files.length ? <><div class="chips" role="list" aria-label="Attached">{files.map((f) => { const no = engine ? cannotRead(engine, f.name) : ''; return <span role="listitem" key={f.path} class={no ? 'unsure' : ''} title={no || undefined}><span class="cut">{f.name}</span><span class="dim">{size(f.size)}</span><button type="button" aria-label={`Remove ${f.name}`} onClick={() => remove(f)}>×</button></span> })}</div>{why.map((t) => <p class="small unsure-note" role="note" key={t}>{t}.</p>)}</> : null
+}
 const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} kB`)
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={d} /></svg>
 
@@ -20,10 +36,10 @@ async function toWav(blob: Blob) {
 /** The box where the person writes to an agent: text, files, a screenshot, or their voice. */
 export function Composer({ s, act, a, small, project, after, children }: Pick<Ctx, 's' | 'act'> & { a: Agent; small?: boolean; project?: string; after?(): void; children?: preact.ComponentChildren }) {
   const [note, setNote] = useState(''), [files, setFiles] = useState<Attached[]>([]), [mic, setMic] = useState<'' | 'on' | 'work'>(''), rec = useRef<MediaRecorder | null>(null), held = useRef(false), busy = running(a)
-  useEffect(() => { setNote(''); setFiles([]) }, [a.id])
+  useEffect(() => { setNote(''); setFiles(takeOver(a.id)); const f = (e: Event) => { if ((e as CustomEvent).detail === a.id) add(takeOver(a.id)) }; addEventListener('orbit-files', f); return () => removeEventListener('orbit-files', f) }, [a.id])
   useEffect(() => () => { try { rec.current?.stream.getTracks().forEach((t) => t.stop()) } catch { /* already closed */ } }, [])
   const add = (list: (Attached | null | false)[]) => setFiles((f) => [...f, ...list.filter((x): x is Attached => !!x && !f.some((y) => y.path === x.path))].slice(0, 8))
-  const bytes = async (list: File[]) => add(await Promise.all(list.slice(0, 8).map(async (f) => act('attachBytes', f.name || 'pasted.png', new Uint8Array(await f.arrayBuffer())))))
+  const bytes = async (list: File[]) => add(await upload(act, list))
   const send = async (temp = false) => { const t = note.trim(), f = files; if (!t && !f.length) return; setNote(''); setFiles([]); after?.(); if (await act(temp ? 'temp' : 'say', a.id, t, project, f.map((x) => x.path)) === false) { setNote(t); setFiles(f) } }
   const stop = () => { held.current = false; if (rec.current?.state === 'recording') rec.current.stop() }
   const speak = async () => {
@@ -37,7 +53,7 @@ export function Composer({ s, act, a, small, project, after, children }: Pick<Ct
     } catch { setMic(''); await act('oops', 'Orbit could not use the microphone. Allow it in System Settings, Privacy and Security.') }
   }
   return <form class="composer" style={small ? { gap: 6 } : { padding: '12px 28px 20px', borderTop: 'var(--line)' }} onSubmit={(e) => { e.preventDefault(); void send() }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const l = [...(e.dataTransfer?.files || [])]; if (l.length) void bytes(l) }}>
-    {files.length > 0 && <div class="chips" role="list" aria-label="Attached">{files.map((f) => <span role="listitem" key={f.path}><span class="cut">{f.name}</span><span class="dim">{size(f.size)}</span><button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((x) => x !== f))}>×</button></span>)}</div>}
+    <Chips files={files} engine={a.engine} remove={(f) => setFiles(files.filter((x) => x !== f))} />
     <div class="row" style={{ gap: small ? 4 : 8 }}>
       <button type="button" class="round" aria-label="Attach files" title="Attach files" onClick={async () => add((await act('attachPick')) || [])}><Icon d="M19 11.5l-7 7a4.5 4.5 0 0 1-6.4-6.4l7.5-7.4a3 3 0 0 1 4.2 4.2l-7.4 7.4a1.5 1.5 0 0 1-2.1-2.1l6.7-6.7" /></button>
       {!small && s.platform === 'darwin' && <button type="button" class="round" aria-label="Attach a screenshot" title="Take a screenshot of part of the screen" onClick={async () => add([await act('attachShot')])}><Icon d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M9 9h6v6H9z" /></button>}
