@@ -8,6 +8,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms)), work = path.join(tmp
 for (const d of [repo, other]) { const h = (fs.mkdirSync(d, { recursive: true }), at(d)); h('init', '-q', '-b', 'main'); h('config', 'user.name', 'Test'); h('config', 'user.email', 't@example.com'); fs.writeFileSync(path.join(d, 'README.md'), `# ${path.basename(d)}\n`); h('add', '-A'); h('commit', '-qm', 'first') }
 if (!['welcome'].includes(name)) { fs.mkdirSync(process.env.ORBIT_DATA, { recursive: true }); fs.writeFileSync(path.join(process.env.ORBIT_DATA, 'settings.json'), JSON.stringify({ settings: { direct: false, seen: name !== 'setup', ...JSON.parse(process.env.UI_SETTINGS || '{}') }, recent: [{ path: repo, name: 'Storefront' }, { path: work, name: 'Shop' }, ...(name === 'plain' ? [{ path: path.join(tmp, 'Recipes'), name: 'Recipes' }] : [])] })) }
 process.env.ORBIT_HOME = path.join(tmp, 'home')
+// The releases GitHub would list: a draft, an older one, one without the file for updates, and the one to find.
+const rel = (v, more = {}) => ({ tag_name: 'v' + v, prerelease: /-/.test(v), draft: false, html_url: `https://github.com/Asalmero1/Orbit/releases/tag/v${v}`, body: 'Notes of ' + v, assets: [{ name: `Orbit-${v}-mac.zip`, state: 'uploaded', browser_download_url: `https://github.com/Asalmero1/Orbit/releases/download/v${v}/Orbit-${v}-mac.zip` }], ...more })
+if (name === 'update') Object.assign(process.env, { ORBIT_VERSION: '0.7.0-beta.2', ORBIT_RELEASES: JSON.stringify([rel('0.9.0', { draft: true }), rel('0.7.0-beta.1'), rel('0.7.0-beta.3'), rel('0.7.0-beta.2')]) })
 if (name === 'setup') process.env.ORBIT_NEWEST = JSON.stringify({ claude: '2.2.0', codex: '9.9.9' })
 const errors = []
 app.on('browser-window-created', (_e, win) => {

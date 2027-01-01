@@ -117,3 +117,13 @@ pre { margin: 12px 0 0; padding: 12px 16px; border-radius: 12px; background: #03
 .ghost { position: fixed; z-index: 13; left: 0; top: 0; pointer-events: none; border-radius: 16px; padding: 6px 14px 6px 8px; font-size: 14px; white-space: nowrap; background: rgba(8,16,38,.86); box-shadow: 0 14px 40px rgba(0,0,0,.5) } .ghost.ok { border-color: #6db3ff; box-shadow: 0 14px 40px rgba(0,0,0,.5), 0 0 26px rgba(60,120,255,.45) } .ghost.ok span span { color: #9fdcff }
 .lifted { opacity: .4 } .mate.drop, .chief.drop, .leadspot.drop { background: rgba(47,128,255,.3); box-shadow: inset 0 0 0 1.5px #6db3ff } .who.drop b { background: rgba(47,128,255,.6); box-shadow: 0 0 0 1.5px #6db3ff } .core.drop { border-radius: 50%; box-shadow: 0 0 0 3px rgba(109,179,255,.75), 0 0 46px rgba(60,120,255,.65) }
 .chart .ocard.drop { border-color: #6db3ff; box-shadow: 0 0 38px rgba(60,120,255,.55) } .leadspot { flex: none; border: 1px dashed rgba(140,185,255,.5); border-radius: 14px; padding: 9px 10px; margin-bottom: 4px; font-size: 13px; color: #b9cdf0; text-align: center }
+
+/* A newer Orbit exists: a quiet pill in the header, brighter once it only needs the restart. */
+.newv { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 14px; border: 1px solid rgba(143,211,255,.5); color: #8fd3ff; font-size: 14px; white-space: nowrap } .newv:hover { background: rgba(143,211,255,.12) }
+.newv i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: newv 2.4s ease-in-out infinite } .newv.go { border-color: rgba(150,240,190,.6); color: #96f0be }
+@keyframes newv { 0%, 100% { opacity: .35 } 50% { opacity: 1 } } @media (prefers-reduced-motion: reduce) { .newv i { animation: none } }
+
+/* Files from outside: where they would land, a file an engine may not read, and agents that were cut off. */
+.dropnote, .cutbar { position: absolute; z-index: 7; left: 50%; transform: translateX(-50%); border-radius: 20px; background: rgba(13,24,52,.94); border: 1px solid rgba(143,211,255,.5); display: flex; align-items: center; gap: 12px; white-space: nowrap }
+.dropnote { bottom: 28px; padding: 10px 20px; pointer-events: none; color: #8fd3ff } .cutbar { top: 74px; padding: 8px 8px 8px 20px; max-width: calc(100% - 40px) } .cutbar .btn { min-height: 36px }
+.chips > span.unsure { background: rgba(255,201,138,.14); outline: 1px solid rgba(255,201,138,.45) } .unsure-note { color: #ffc98a; margin: 4px 2px 0 } .goal { flex-wrap: wrap } .goal textarea { flex: 1 1 0; min-width: 0 } .goal .gfiles { flex: 1 0 100%; min-width: 0; padding: 2px 4px 6px }

@@ -71,8 +71,12 @@ export interface Agent extends AgentProfile {
   project: string; session?: string; context: number; days: Day[]; work: Work[]; changed: number; stopping?: boolean
   /** Set when a limit stopped it, so the window can explain why. */
   tripped?: string
+  /** It was working when Orbit went away: without warning, or because Orbit was closed. Gone once it works again or the person leaves it. */
+  cut?: 'crash' | 'closed'
 }
-export interface Task { id: string; title: string; detail: string; agent: string; project: string; state: TaskState; deps: string[]; wait: string; goal: string; result?: string; review?: boolean; at: number; proof?: Proof[]
+/** What a leader said about work it had handed down. */
+export interface LeadReview { by: string; ok: boolean; notes: string }
+export interface Task { lead?: LeadReview; id: string; title: string; detail: string; agent: string; project: string; state: TaskState; deps: string[]; wait: string; goal: string; result?: string; review?: boolean; at: number; proof?: Proof[]
   /** The leader that handed it down. It hears when the task is finished. */
   from?: string
   /** How many files of it went into the person's folder. */
@@ -131,6 +135,12 @@ export interface Settings {
   follow: boolean; notify: boolean; speak: boolean; dock: boolean; reviewPlans: boolean
   /** Organization mode: Orbit is the chief, agents are leaders and each leader can have sub-agents. `plain` shows it as a chart of cards. */
   org: boolean; plain: boolean
+  /** Orbit asks GitHub now and then whether a newer version exists. */
+  updates: boolean
+  /** In an organization, a leader reads the work it handed down before it goes on. */
+  leadReview: boolean
+  /** Agents that were cut off by a crash or an update go on by themselves at the next start. */
+  pickUp: boolean
   /** The name and colour the person gave this sector's Orbit. Empty ones mean Orbit, in its own blue. */
   chief?: { name: string; tint: string }
   /** Finished changes go into the person's folder by themselves, uncommitted. Off, each one waits for a yes. */
@@ -184,14 +194,25 @@ export interface Space {
   org?: { date: string; settled: number; reached: number }
 }
 export interface Folder { path: string; name: string; projects: { id: string; name: string; localOnly: boolean; plain?: boolean }[] }
+/** A newer Orbit: found, being downloaded, or ready for the restart. `version` is empty while none is known. `can` says this copy can replace itself. */
+export interface Update { state: 'none' | 'checking' | 'found' | 'loading' | 'ready' | 'failed'; version: string; page: string; notes: string; can: boolean; note: string }
 /** `space` and `settings` are those of the sector on screen, `here`. */
-export interface Snapshot { here: string; sectors: SectorView[]; space: Space; recent: { path: string; name: string }[]; settings: Settings; engines: EngineStatus[]; checking: boolean; needs: Need[]; surveying: boolean; home: { path: string; backups: HomeBackup[]; note: string }; platform: string; version: string
+export interface Snapshot { here: string; sectors: SectorView[]; space: Space; recent: { path: string; name: string }[]; settings: Settings; engines: EngineStatus[]; checking: boolean; needs: Need[]; surveying: boolean; home: { path: string; backups: HomeBackup[]; note: string }; platform: string; version: string; update: Update
   /** GitHub's own tool is installed, so builds there can be watched. */
   gh: boolean
   /** Where a program on this computer can call the sector on screen. Empty while no trigger waits for calls. */
   callUrl: string }
 
-export type Pushed = { kind: 'state'; state: Snapshot } | { kind: 'pulse'; from: string; to: string } | { kind: 'open'; screen: string; agent?: string } | { kind: 'speak'; text: string }
+/** What an attached file is, as far as an engine is concerned. */
+export const fileKind = (name: string): 'text' | 'picture' | 'pdf' | 'other' => (/\.(png|jpe?g|gif|webp)$/i.test(name) ? 'picture' : /\.pdf$/i.test(name) ? 'pdf' : /\.(heic|tiff?|bmp|psd|ai|docx?|xlsx?|pptx?|pages|numbers|key|zip|gz|tgz|tar|7z|rar|dmg|pkg|mp[34]|mov|wav|m4a|avi|mkv|sketch|fig|exe|bin|sqlite|db)$/i.test(name) ? 'other' : 'text')
+const SEES: Record<'picture' | 'pdf', EngineId[]> = { picture: ['claude', 'codex', 'gemini'], pdf: ['claude', 'gemini'] }
+/** Why an engine may not be able to read an attached file. Empty when it can. */
+export function cannotRead(engine: EngineId, name: string): string {
+  const k = fileKind(name), n = ENGINE_NAMES[engine]; if (k === 'text' || (k !== 'other' && SEES[k].includes(engine))) return ''
+  if (k === 'other') return `${n} cannot open this kind of file by itself. The agent can only try with tools on this computer`
+  return engine === 'local' ? `A local model cannot see ${k === 'pdf' ? 'PDFs' : 'pictures'}` : `${n} may not be able to read ${k === 'pdf' ? 'PDFs' : 'pictures'}`
+}
+export type Pushed = { kind: 'state'; state: Snapshot } | { kind: 'pulse'; from: string; to: string } | { kind: 'open'; screen: string; agent?: string } | { kind: 'speak'; text: string } | { kind: 'update' }
 export const today = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 /** Tokens an agent used today. */
 export const tokensToday = (a: Pick<Agent, 'days'>) => (a.days.at(-1)?.date === today() ? a.days.at(-1)!.tokens : 0)

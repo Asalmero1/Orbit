@@ -17,6 +17,14 @@ Get the newest build for macOS from the [releases page](https://github.com/Asalm
 
 The builds are signed and notarized by Apple, so they open without a warning. Beta versions are listed as pre-releases.
 
+## New in 0.7.0-beta.3
+
+- **Leaders review their sub-agents.** In an organization, work that a leader handed down goes back to that leader first. It reads the change and accepts it, or sends it back once with what is missing. If it still has doubts after that, the work goes on and the doubt is written in the log for you. Settings, General turns it off.
+- **Pick up after a crash or an update.** Agents that were cut off go on where they stopped when Orbit opens again, and so do the tasks that waited behind them. After you quit Orbit yourself, a bar asks whether they should pick up or stay stopped.
+- **Drop files anywhere.** Drag files into the window: onto an agent to give them to that agent, onto Orbit or its text box to give them to Orbit, which reads them before it plans and passes them on with each task. A file the engine may not be able to read (a picture for a local model, a presentation for any of them) is marked before you send it, and the agent is told to say so instead of guessing.
+- **Updates.** Orbit looks for a newer version shortly after it starts and a few times a day. When there is one, a small button "New version available" appears at the top, and the Orbit menu has "Check for Updates…". On a Mac, the signed app downloads the new version and replaces itself when you restart it; your agents, sectors and settings stay. Elsewhere the button opens the download page. While you are on a beta you are offered betas, otherwise only full versions. The question goes to GitHub and carries nothing about you or your projects. Settings, General turns it off.
+- **Everyone knows where they are.** Before each task, Orbit and every agent are told that they work inside the Orbit app on your computer, that they work for you, which sector or department they are in, what you named its Orbit, and what the app does around them. They plan and hand over work with that in mind.
+
 ## New in 0.7.0-beta.2
 
 - **Organization mode.** A switch in the header turns a team into an organization: Orbit is the chief, your agents are leaders, and each leader can have sub-agents of its own, on any engine and model. A leader hands parts of its work to its sub-agents and hears when they finish. A sub-agent's question goes to its leader first, and only what the leader cannot decide reaches you. Every sector is a department, and the overview shows the whole company with you on top. Usage is shown in percent.
