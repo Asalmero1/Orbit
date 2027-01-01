@@ -338,4 +338,64 @@ test('small pieces', () => {
   assert.ok(core.forbidden('git -C . push')); assert.ok(core.risky('rm x', '/w')); assert.ok(core.risky('cat ../x', '/w')); assert.ok(!core.risky('npm test', '/w')); assert.ok(!core.risky('swift build 2>/dev/null', '/w')); assert.ok(core.isSecret('a/.env')); assert.ok(!core.isSecret('.env.example'))
   const at = (s, now) => new Date(core.lastDue(s, new Date(now))).toString().slice(0, 21); assert.equal(at({ every: 'weekday', time: '09:00' }, '2026-12-27T12:00'), 'Fri Dec 25 2026 09:00'); assert.equal(at({ every: 'week', day: 1, time: '09:00' }, '2026-12-28T08:00'), 'Mon Dec 21 2026 09:00'); assert.equal(at({ every: 'hour', time: '00:15' }, '2026-12-28T08:10'), 'Mon Dec 28 2026 07:15')
 })
+
+test('a leader reviews the work it handed down: it accepts it, sends it back once, or lets it go on with its doubts', async () => {
+  const { team, p, idle, settings, pulses } = await setup(); settings.org = true
+  const lead = await team.generate({ role: 'API', engine: 'claude', name: 'Lea', auto: 'edit' }), sub = await team.generate({ role: 'Tests', engine: 'claude', name: 'Sam', auto: 'edit', boss: lead.id })
+  const given = async (word) => { const n = p().tasks.length; team.say(lead.id, `WRITE lead${n}.txt\nHAND Sam ${word}`); const t = await until(() => p().tasks.slice(n).find((x) => x.agent === sub.id && x.from === lead.id)); await until(() => t.state === 'done', 20000); await idle(lead); return t }
+  const notes = () => sub.log.filter((l) => l.kind === 'note').map((l) => l.text).join('\n')
+  // Accepted at once.
+  let t = await given('FINE'); assert.deepEqual(t.lead, { by: 'Lea', ok: true, notes: '' }); assert.match(notes(), /Lea reviewed it and accepted it\./); assert.ok(pulses.some(([a, b]) => a === sub.id && b === lead.id)); assert.ok(p().messages.some((m) => m.from === lead.id && m.to === sub.id && m.text === 'Looks good to me.'))
+  assert.ok(!fs.existsSync(path.join(team.copy(sub), 'fixed.txt')))
+  // Sent back once, fixed, then accepted.
+  t = await given('STRICT'); assert.deepEqual(t.lead, { by: 'Lea', ok: true, notes: '' }); assert.match(notes(), /Lea reviewed it and sent it back: Create fixed\.txt/); assert.ok(fs.existsSync(path.join(team.copy(sub), 'fixed.txt')), 'the sub-agent did what the leader asked')
+  assert.ok(p().messages.some((m) => m.from === lead.id && m.to === sub.id && m.text === 'Create fixed.txt')); assert.ok(p().memories.some((m) => m.lesson), 'being sent back leaves a lesson to keep or forget')
+  // Still not right after one more try: it goes on, and the doubt is written down.
+  t = await given('STRICTNEVER'); assert.equal(t.state, 'done'); assert.deepEqual(t.lead, { by: 'Lea', ok: false, notes: 'Create fixed.txt' }); assert.match(notes(), /Lea still has doubts: Create fixed\.txt/)
+  // Turned off, nobody reviews.
+  settings.leadReview = false; t = await given('STRICTNEVER'); assert.equal(t.lead, undefined)
+  // Work that did not come from the leader is not its to review.
+  settings.leadReview = true; team.say(sub.id, 'WRITE own.txt\nSTRICT'); await idle(sub); assert.equal(p().tasks.at(-1).lead, undefined)
+  assert.match(core.leadReviewPrompt(lead, sub, t, 'x', { chief: 'Nova' }), /finished work you handed down[\s\S]*WHAT YOU ASKED FOR[\s\S]*WHAT SAM SAYS IT DID[\s\S]*CHANGE\nx$/)
+})
+
+test('after a crash agents are marked, and pick up where they stopped; after a quit they wait to be asked', async () => {
+  const { team, repo, p, settings } = await setup(); settings.direct = true
+  const a = await team.generate({ role: 'API', engine: 'claude', name: 'Ada', auto: 'edit' }), b = await team.generate({ role: 'Web', engine: 'claude', name: 'Bo', auto: 'edit' })
+  team.say(a.id, 'WRITE crash.txt\nLONG'); team.addTask({ title: 'Next', detail: 'WRITE next.txt', agent: a.id }); await until(() => a.state === 'working'); team.save(true)
+  // The saved state still says "working": this is what a crash leaves. The old run is let go without a word.
+  const saved = fs.readFileSync(path.join(team.data, 'space.json'), 'utf8'); await team.shutdown(); fs.writeFileSync(path.join(team.data, 'space.json'), saved)
+  const t2 = new core.Team(team.data, team.host); teams.push(t2); await t2.load(); const [a2, b2] = t2.space.agents
+  assert.equal(a2.cut, 'crash'); assert.equal(a2.state, 'stopped'); assert.equal(b2.cut, undefined); assert.equal(t2.space.tasks[0].state, 'blocked'); assert.equal(t2.space.tasks[0].wait, 'Orbit was closed')
+  assert.equal(t2.pickUp('crash'), 1); assert.equal(a2.cut, undefined); assert.match(t2.space.feed.at(-1).text, /Ada picks up where it stopped when Orbit closed\./)
+  await until(() => t2.space.tasks.every((t) => t.state === 'done'), 30000); await until(() => !t2.running); assert.ok(fs.existsSync(path.join(repo, 'crash.txt')), 'the interrupted task was finished'); assert.ok(fs.existsSync(path.join(repo, 'next.txt')), 'and the one that waited behind it')
+  assert.equal(t2.pickUp(), 0, 'nothing is left to pick up')
+  // Closed on purpose: marked "closed", not picked up as a crash, and the person can leave them.
+  t2.say(a2.id, 'WRITE later.txt\nLONG'); await until(() => a2.state === 'working'); await t2.shutdown(); assert.equal(a2.cut, 'closed')
+  const t3 = new core.Team(team.data, team.host); teams.push(t3); await t3.load(); const a3 = t3.space.agents[0]; assert.equal(a3.cut, 'closed'); assert.equal(t3.pickUp('crash'), 0); assert.equal(a3.cut, 'closed')
+  t3.leaveCut(); assert.equal(a3.cut, undefined); assert.equal(a3.state, 'stopped'); assert.equal(t3.pickUp(), 0)
+  // A person who stops an agent does not get it started again.
+  t3.resume(a3.id); await until(() => a3.state === 'working'); t3.stop(a3.id); await until(() => a3.state === 'stopped'); assert.equal(a3.cut, undefined); await t3.shutdown(); assert.equal(a3.cut, undefined)
+})
+
+test('files for Orbit: it reads them from its own folder, the tasks carry them on, and each engine is told what it may not read', async () => {
+  const { team, p, settings, idle } = await setup(); settings.reviewPlans = false; settings.direct = true; team.wake({ engine: 'claude', model: '' })
+  const a = await team.generate({ role: 'API', engine: 'claude', name: 'Ada', auto: 'edit' }), note = path.join(tmp, 'ab12cd34-brief.txt'), pic = path.join(tmp, 'ef56ab78-shot.png'); fs.writeFileSync(note, 'make it blue\n'); fs.writeFileSync(pic, 'png')
+  const think = team.think.bind(team); let heard; team.think = (...x) => { heard ||= x; return think(...x) }
+  await team.goal('Do what the brief says', [note, pic, path.join(tmp, 'gone.txt')]); const box = path.join(team.data, 'orbit', 'inbox')
+  assert.deepEqual(fs.readdirSync(box).sort(), ['brief.txt', 'shot.png']); assert.match(heard[2], /ATTACHED BY THE PERSON\n- .*orbit\/inbox\/brief\.txt\n- .*orbit\/inbox\/shot\.png\nRead them before you plan/); assert.ok(heard[5].includes(box), 'Orbit may read that folder')
+  assert.match(p().feed.find((x) => x.kind === 'you').text, /\(2 attached: brief\.txt, shot\.png\)/); assert.ok(p().tasks.length && p().tasks.every((t) => t.goal === 'Do what the brief says'))
+  await until(() => p().tasks.every((t) => t.state === 'done'), 30000); await until(() => !team.running)
+  for (const x of p().agents.filter((x) => p().tasks.some((t) => t.agent === x.id))) assert.deepEqual(fs.readdirSync(path.join(team.copy(x), '.orbit/inbox')).sort(), ['brief.txt', 'shot.png'], `${x.name} got the files`)
+  // A goal without files clears the folder, and its tasks carry nothing.
+  await team.goal('And again'); assert.ok(!fs.existsSync(box)); assert.doesNotMatch((await (async () => { heard = undefined; await team.goal('Once more'); return heard[2] })()), /ATTACHED BY THE PERSON/)
+  await until(() => !team.running, 30000)
+  // What each engine can read.
+  assert.equal(core.fileKind('a.PNG'), 'picture'); assert.equal(core.fileKind('a.pdf'), 'pdf'); assert.equal(core.fileKind('notes.md'), 'text'); assert.equal(core.fileKind('Makefile'), 'text'); assert.equal(core.fileKind('deck.pptx'), 'other')
+  assert.equal(core.cannotRead('claude', 'shot.png'), ''); assert.equal(core.cannotRead('claude', 'a.pdf'), ''); assert.equal(core.cannotRead('local', 'main.swift'), '')
+  assert.match(core.cannotRead('local', 'shot.png'), /A local model cannot see pictures/); assert.match(core.cannotRead('codex', 'a.pdf'), /Codex may not be able to read PDFs/); assert.match(core.cannotRead('claude', 'deck.pptx'), /cannot open this kind of file by itself/)
+  // The agent is told to say so, and the person sees the doubt in its log.
+  const loc = await team.generate({ role: 'Web', engine: 'custom', name: 'Cy', auto: 'edit', command: 'true' }); team.say(loc.id, 'Look', undefined, [pic]); await idle(loc); assert.match(loc.log.map((l) => l.text).join('\n'), /Cy may not be able to read shot\.png\./)
+  team.say(a.id, 'INBOX', undefined, [note]); await idle(a); assert.ok(!a.log.some((l) => /may not be able to read/.test(l.text)))
+})
 })
